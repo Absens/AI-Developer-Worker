@@ -596,6 +596,10 @@ export class InMemoryTaskTrackerClient implements TaskTrackerClient {
     }
 
     const task = this.requireTask(taskId);
+    const revision = task.revisions.at(-1)?.revisionNumber ?? 0;
+    if (input.expectedRevisionNumber !== undefined && input.expectedRevisionNumber !== revision) {
+      throw new TaskWriteConflictError(taskId, "revision", input.expectedRevisionNumber, revision);
+    }
     const proposal = this.requireProposal(task);
     if (proposal.supervisorStatus === "approved") {
       if (idempotencyKey) {
@@ -665,6 +669,10 @@ export class InMemoryTaskTrackerClient implements TaskTrackerClient {
     }
 
     const task = this.requireTask(taskId);
+    const revision = task.revisions.at(-1)?.revisionNumber ?? 0;
+    if (input.expectedRevisionNumber !== undefined && input.expectedRevisionNumber !== revision) {
+      throw new TaskWriteConflictError(taskId, "revision", input.expectedRevisionNumber, revision);
+    }
     const proposal = this.requireProposal(task);
     if (proposal.supervisorStatus === "rejected") {
       if (idempotencyKey) {

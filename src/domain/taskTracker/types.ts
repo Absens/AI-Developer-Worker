@@ -609,12 +609,14 @@ export interface ProposeTaskInput {
 }
 
 export interface ApproveProposalInput {
+  expectedRevisionNumber?: number;
   actor: TaskActor;
   reason?: string;
   idempotencyKey?: string;
 }
 
 export interface RejectProposalInput {
+  expectedRevisionNumber?: number;
   actor: TaskActor;
   reason: string;
   idempotencyKey?: string;

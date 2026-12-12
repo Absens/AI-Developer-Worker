@@ -772,7 +772,12 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
         }
       }
 
+      await client.query("SELECT status FROM tasks WHERE id = $1 FOR UPDATE", [taskId]);
       const task = await this.getTaskUsing(client, taskId);
+      const revision = task.revisions.at(-1)?.revisionNumber ?? 0;
+      if (input.expectedRevisionNumber !== undefined && input.expectedRevisionNumber !== revision) {
+        throw new TaskWriteConflictError(taskId, "revision", input.expectedRevisionNumber, revision);
+      }
       const proposal = this.requireProposal(task);
       if (proposal.supervisorStatus === "approved") {
         if (input.idempotencyKey) {
@@ -869,7 +874,12 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
         }
       }
 
+      await client.query("SELECT status FROM tasks WHERE id = $1 FOR UPDATE", [taskId]);
       const task = await this.getTaskUsing(client, taskId);
+      const revision = task.revisions.at(-1)?.revisionNumber ?? 0;
+      if (input.expectedRevisionNumber !== undefined && input.expectedRevisionNumber !== revision) {
+        throw new TaskWriteConflictError(taskId, "revision", input.expectedRevisionNumber, revision);
+      }
       const proposal = this.requireProposal(task);
       if (proposal.supervisorStatus === "rejected") {
         if (input.idempotencyKey) {
