@@ -379,6 +379,10 @@ const responseForError = (error: unknown): { statusCode: number; message: string
 };
 
 export class TaskTrackerHumanApi {
+  private get projectManager() {
+    return this.input.settings?.projectManager ?? this.input.projectManager;
+  }
+
   constructor(private readonly input: TaskTrackerHumanApiInput) {}
 
   isApiRoute(path: string): boolean {
@@ -718,23 +722,23 @@ export class TaskTrackerHumanApi {
   }
 
   private requireProjectManagerStore(): ProjectManagerStore {
-    if (!this.input.projectManager) {
+    if (!this.projectManager) {
       throw new HttpApiError(503, "Project manager API is not configured.");
     }
-    return this.input.projectManager.store;
+    return this.projectManager.store;
   }
 
   private requireProjectManagerRunner(): Pick<
     ProjectManagerOrchestrator,
     "runAnalysisOnce" | "runReplanOnce" | "runStrategyOnce"
   > {
-    if (!this.input.projectManager) {
+    if (!this.projectManager) {
       throw new HttpApiError(503, "Project manager API is not configured.");
     }
-    if (!this.input.projectManager.runner) {
+    if (!this.projectManager.runner) {
       throw new HttpApiError(503, "Project manager runner is not configured.");
     }
-    return this.input.projectManager.runner;
+    return this.projectManager.runner;
   }
 
   private async handleProjectManagerRoute(
@@ -892,14 +896,14 @@ export class TaskTrackerHumanApi {
           );
         }
         const executionProfile =
-          this.input.projectManager?.executionProfileForRepository?.(
+          this.projectManager?.executionProfileForRepository?.(
             goal.repositoryName,
           );
         const tasks = [];
         const taskLinks = [];
         for (const proposalInput of buildProjectGoalTaskProposalInputs({
           goal,
-          config: this.input.projectManager?.configForRepository?.(
+          config: this.projectManager?.configForRepository?.(
             goal.repositoryName,
           ),
         })) {
@@ -968,7 +972,7 @@ export class TaskTrackerHumanApi {
           );
         }
         const repositoryProfile =
-          this.input.projectManager?.executionProfileForRepository?.(repositoryName);
+          this.projectManager?.executionProfileForRepository?.(repositoryName);
         result = await runner.runStrategyOnce({
           repositoryName,
           trigger: "manual",
@@ -1001,8 +1005,8 @@ export class TaskTrackerHumanApi {
   private buildSession(auth: AuthContext): Record<string, unknown> {
     const canRole = (role: TaskTrackerHumanRole): boolean =>
       ROLE_RANK[auth.role] >= ROLE_RANK[role];
-    const hasProjectManagerStore = Boolean(this.input.projectManager);
-    const hasProjectManagerRunner = Boolean(this.input.projectManager?.runner);
+    const hasProjectManagerStore = Boolean(this.projectManager);
+    const hasProjectManagerRunner = Boolean(this.projectManager?.runner);
     const hasTaskTracker = Boolean(this.input.taskTracker);
 
     return {
@@ -1684,15 +1688,16 @@ export class TaskTrackerHumanApi {
   private async projectGoalSummariesByTaskId(
     taskIds: string[],
   ): Promise<Map<string, Record<string, unknown>[]>> {
-    if (!this.input.projectManager || taskIds.length === 0) {
+    const manager = this.projectManager;
+    if (!manager || taskIds.length === 0) {
       return new Map();
     }
     const links =
-      await this.input.projectManager.store.listGoalTaskLinksForTaskIds(taskIds);
+      await manager.store.listGoalTaskLinksForTaskIds(taskIds);
     const goalsById = new Map(
       await Promise.all(
         [...new Set(links.map((link) => link.goalId))].map(async (goalId) => {
-          const goal = await this.input.projectManager!.store.getGoal(goalId);
+          const goal = await manager.store.getGoal(goalId);
           return [goalId, this.summarizeProjectGoal(goal)] as const;
         }),
       ),

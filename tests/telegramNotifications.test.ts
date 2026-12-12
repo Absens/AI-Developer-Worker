@@ -443,3 +443,14 @@ describe("TelegramNotificationRouter", () => {
     ]);
   });
 });
+
+it("skips existing subscriptions after a managed admin loses access", async () => {
+  const store = new InMemoryTelegramAssistantStore();
+  await store.upsertTaskSubscription({ id: "revoked", taskId: "TASK-1", conversationKey: "bot_private:100",
+    chatId: 100, userId: 100, createdAt: baseTime, updatedAt: baseTime });
+  const sendMessage = vi.fn(async () => telegramMessage(1, 100));
+  const router = new TelegramNotificationRouter({ store, taskTracker: { getTask: async () => taskFixture() },
+    telegram: { sendMessage }, allowedPrivateChats: ["200"] });
+  await router.scanSubscribedTasks();
+  expect(sendMessage).not.toHaveBeenCalled();
+});

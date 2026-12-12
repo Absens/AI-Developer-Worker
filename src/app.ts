@@ -401,10 +401,11 @@ interface ProjectManagerStoreController {
   stop(): Promise<void>;
 }
 
-const createProjectManagerStoreController = (
+export const createProjectManagerStoreController = (
   fleetConfig: ReturnType<typeof loadFleetConfig>,
   internalTaskTracker: ReturnType<typeof createInternalTaskTrackerClient>,
   logger: Logger,
+  sharedStore?: ProjectManagerStore,
 ): ProjectManagerStoreController => {
   const projectManagerEnabled =
     fleetConfig.projectManager?.enabled === true ||
@@ -539,6 +540,7 @@ const createProjectManagerStoreController = (
     },
   });
 
+  if (sharedStore) return { dependencies: buildDependencies(sharedStore), async stop() {} };
   if (fleetConfig.taskTracker.internal.storage === "memory") {
     return {
       dependencies: buildDependencies(new InMemoryProjectManagerStore()),
@@ -556,12 +558,13 @@ const createProjectManagerStoreController = (
   };
 };
 
-const createTelegramAssistantController = (
+export const createTelegramAssistantController = (
   fleetConfig: ReturnType<typeof loadFleetConfig>,
   internalTaskTracker: ReturnType<typeof createInternalTaskTrackerClient>,
   logger: Logger,
   projectManager?: ProjectManagerApiDependencies,
   observability?: TelegramAssistantTelemetry,
+  allowedPrivateChats?: readonly string[],
 ): TelegramAssistantController => {
   const config = fleetConfig.telegramAssistant;
   if (config?.enabled !== true) {
@@ -634,6 +637,7 @@ const createTelegramAssistantController = (
       : undefined;
   const notificationRouter = internalTaskTracker
     ? new TelegramNotificationRouter({
+        allowedPrivateChats,
         store,
         telegram: telegramClient,
         taskTracker: internalTaskTracker,

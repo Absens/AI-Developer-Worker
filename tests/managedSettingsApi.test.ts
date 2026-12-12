@@ -238,3 +238,62 @@ it("never echoes malformed JSON containing credentials", async () => {
   expect(response.status).toBe(400);
   expect(await response.text()).not.toContain("AbcDEfGh987654321");
 });
+
+it("restricts agent controls to admins, validates CTO recipients and preserves encrypted credentials", async () => {
+  const { request, store, settings } = await setup();
+  const options = { ...(await settings.view()).agents, telegramEnabled: true, adminIds: "42, 43",
+    ctoEnabled: true, ctoAdminId: "42", expectedRevision: 0, botToken: "12345:" + "x".repeat(35) };
+  const save = (changes = {}, role = "admin") => request("/api/settings/agents", role, "PUT", { ...options, ...changes });
+  expect((await save({}, "viewer")).status).toBe(403);
+  for (const changes of [{ adminIds: "" }, { ctoAdminId: "777" }, { ctoTime: "25:00" }, { ctoTimeZone: "nowhere" },
+    { botToken: "" }, { selfImprovementRepository: "unknown" }, { memoryEnabled: "false" }]) {
+    expect((await save(changes)).status).toBe(400);
+  }
+  const response = await save();
+  expect(response.status).toBe(200);
+  expect(response.body.agents).toMatchObject({ botCredentialConfigured: true, adminIds: "42,43", status: "pending" });
+  expect(JSON.stringify(response)).not.toContain("encryptedToken");
+  expect(JSON.stringify([response, await store.read(), store.audit])).not.toContain(options.botToken);
+  expect((await save()).status).toBe(409);
+  expect((await save({ expectedRevision: 1, botToken: "" })).status).toBe(200);
+  expect(settings.telegramToken((await store.read()).agents!)).toBe(options.botToken);
+});
+
+it("updates project manager capabilities and drops paused profiles on live reload", async () => {
+  const fixture = await setup();
+  const { request, settings, store } = fixture;
+  const { ManagedAgentsController } = await import("../src/managedAgents.js");
+  const { loadManagedBootstrap } = await import("../src/domain/settings/bootstrap.js");
+  const { createProjectManagerStoreController } = await import("../src/app.js");
+  const { Logger } = await import("../src/utils/logger.js");
+  const { PostgresTaskTrackerClient } = await import("../src/integrations/internalTracker/postgresTaskTracker.js");
+  const { InMemoryProjectManagerStore } = await import("../src/domain/projectManager/index.js");
+  const { Pool } = await import("pg");
+  const { fleet } = loadManagedBootstrap({ SETTINGS_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString("base64"),
+    SETTINGS_WORKSPACE_ROOT: "/tmp/settings", TASK_TRACKER_DATABASE_URL: "postgres://test@localhost/test",
+    SETTINGS_GITLAB_ORIGINS: "https://gitlab.test" });
+  const pool = new Pool();
+  const controller = new ManagedAgentsController({ settings, root: "/tmp/settings", fleet, profiles: [],
+    profile: (name, active) => ({ name, repoPath: "/tmp/demo", gitlabProjectId: "42", gitRemoteName: "origin",
+      baseBranch: active.definition.baseBranch, queues: ["MANAGED"], tags: ["ai_dev"], testCommand: "test", lintCommand: "lint" }),
+    manager: config => createProjectManagerStoreController(config, new PostgresTaskTrackerClient(pool), new Logger(), new InMemoryProjectManagerStore()).dependencies,
+    telegram: () => { throw new Error("disabled"); }, warn: () => {} });
+  try {
+    await settings.addConnection({ name: "GitLab", origin: "https://gitlab.test", token: "fake" }, 0, "admin");
+    const id = (await store.read()).connections[0]!.id;
+    const project = await enableProject(fixture, id, "42", "main");
+    await settings.applyPending(project.id, async () => {});
+    const change = async (projectManagerEnabled: boolean) => {
+      const view = await settings.view();
+      await settings.saveAgents({ ...view.agents, projectManagerEnabled }, view.revision, "admin");
+      await controller.refresh();
+      expect((await request("/api/session")).body.capabilities.canRunProjectManager).toBe(projectManagerEnabled);
+    };
+    await change(true);
+    expect(settings.projectManager?.configForRepository?.(project.id)?.enabled).toBe(true);
+    await settings.setEnabled(project.id, false, (await store.read()).revision, "admin");
+    await controller.refresh();
+    expect(controller.fleet.repositories).toEqual([]);
+    await change(false);
+  } finally { await controller.stop(); await pool.end(); }
+});

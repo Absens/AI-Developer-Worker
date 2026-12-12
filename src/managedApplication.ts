@@ -1,6 +1,9 @@
 import { Pool } from "pg";
 import { buildRepositoryRuntimeConfig } from "./config.js";
-import type { ApplicationRuntime } from "./app.js";
+import { PostgresProjectManagerStore } from "./integrations/internalTracker/index.js";
+import { ManagedAgentsController } from "./managedAgents.js";
+import type { ActiveProject } from "./domain/settings/types.js";
+import { createProjectManagerStoreController, createTelegramAssistantController, type ApplicationRuntime } from "./app.js";
 import { InternalWorkerOrchestrator, type InternalExecutionContext } from "./domain/internalWorkerOrchestrator.js";
 import { isExecutionInProgress } from "./domain/taskTracker/recovery.js";
 import { loadManagedBootstrap } from "./domain/settings/bootstrap.js";
@@ -22,18 +25,14 @@ import type { AppConfig, GlobalWorkerConfig, RepositoryProfile } from "./models/
 import { checkManagedExecutor } from "./domain/settings/executorReadiness.js";
 import { Logger } from "./utils/logger.js";
 
-export const buildManagedProjectRuntimeConfig = (
-  fleet: GlobalWorkerConfig,
-  repoPath: string,
-  snapshot: ManagedExecutionSnapshot,
-): { profile: RepositoryProfile; config: AppConfig } => {
-  const definition = snapshot.active.definition;
-  const profile: RepositoryProfile = {
-    name: snapshot.project.id,
+const managedProfile = (id: string, active: ActiveProject, repoPath: string): RepositoryProfile => {
+  const definition = active.definition;
+  return {
+    name: id,
     repoPath,
     gitlabProjectId: definition.gitlabProjectId,
     gitRemoteName: "origin",
-    gitRepositoryUrl: snapshot.active.cloneUrl,
+    gitRepositoryUrl: active.cloneUrl,
     baseBranch: definition.baseBranch,
     queues: ["MANAGED"],
     tags: ["ai_dev"],
@@ -48,6 +47,15 @@ export const buildManagedProjectRuntimeConfig = (
     coverageReportFile: definition.coverageReportFile,
     minCoveragePercent: definition.minCoveragePercent,
   };
+};
+
+export const buildManagedProjectRuntimeConfig = (
+  fleet: GlobalWorkerConfig,
+  repoPath: string,
+  snapshot: ManagedExecutionSnapshot,
+): { profile: RepositoryProfile; config: AppConfig } => {
+  const definition = snapshot.active.definition;
+  const profile = managedProfile(snapshot.project.id, snapshot.active, repoPath);
   const config: AppConfig = {
     ...buildRepositoryRuntimeConfig(fleet, profile),
     gitlabUrl: snapshot.connection.origin,
@@ -74,10 +82,18 @@ export const buildManagedApplication = async (env: NodeJS.ProcessEnv = process.e
   const store = new PostgresSettingsStore(pool);
   const tracker = new PostgresTaskTrackerClient(pool, { autonomyPolicy: fleet.autonomy });
   const workspace = new ManagedWorkspace(bootstrap.workspaceRoot);
-  const settings = new ManagedSettingsService(store, new TokenCipher(bootstrap.encryptionKey), new ManagedGitLabGateway(bootstrap.allowedOrigins), workspace, bootstrap.allowedOrigins);
+  const settings = new ManagedSettingsService(store, new TokenCipher(bootstrap.encryptionKey), new ManagedGitLabGateway(bootstrap.allowedOrigins), workspace, bootstrap.allowedOrigins, fleet.memory?.enabled);
   const profiles: RepositoryProfile[] = [];
   const observability = createObservabilityService(fleet.observability, logger, profiles, tracker, undefined, undefined, settings);
-  const context = (snapshot: ManagedExecutionSnapshot): InternalExecutionContext => {
+  const managerStore = new PostgresProjectManagerStore(pool);
+  const agents = new ManagedAgentsController({
+    fleet, profiles, settings, root: bootstrap.workspaceRoot,
+    profile: (id, active) => managedProfile(id, active, workspace.pathFor(id)),
+    manager: config => createProjectManagerStoreController(config, tracker, logger, managerStore).dependencies,
+    telegram: config => createTelegramAssistantController(config, tracker, logger, settings.projectManager, observability, config.telegramAssistant?.adminUserIds),
+    warn: () => logger.warn("Managed agents refresh failed. Retrying shortly."),
+  });
+  const context = (fleet: GlobalWorkerConfig, snapshot: ManagedExecutionSnapshot): InternalExecutionContext => {
     const { profile, config } = buildManagedProjectRuntimeConfig(fleet, workspace.pathFor(snapshot.project.id), snapshot);
     return { profile, config, git: new RepositoryGitService(config, logger), gitlab: new GitLabApiClient(config, logger), codex: new CliCodexRunner(config, logger) };
   };
@@ -91,11 +107,10 @@ export const buildManagedApplication = async (env: NodeJS.ProcessEnv = process.e
     await checkManagedExecutor({ command: config.codexCliCommand, args: config.codexCliArgs, cwd: path, env: getCodexShellEnv(config) });
   };
   const orchestrator = new ManagedRuntime(settings, fleet.workerId, async snapshot => {
-    const ctx = context(snapshot);
-    const existing = profiles.findIndex(profile => profile.name === ctx.profile.name);
-    if (existing === -1) profiles.push(ctx.profile); else profiles[existing] = ctx.profile;
+    const fleet = agents.fleet;
+    const ctx = context(fleet, snapshot);
     const execution = new InternalWorkerOrchestrator(fleet, [ctx], tracker, logger, undefined, observability, [],
-      async (_context, task) => context(await pinManagedTaskConfiguration(tracker, task, snapshot, fleet.workerId)));
+      async (_context, task) => context(fleet, await pinManagedTaskConfiguration(tracker, task, snapshot, fleet.workerId)));
     await execution.runOnce();
   }, checkExecutor, async id => {
     const tasks = await tracker.listTasks({ repositoryName: id, statuses: ["analyzing", "decomposing", "implementing", "validating", "fixing_review"], limit: 1 });
@@ -106,7 +121,7 @@ export const buildManagedApplication = async (env: NodeJS.ProcessEnv = process.e
     config: fleet, logger, observability, orchestrator,
     preflight: { run: async () => [{ name: "managed_registry", status: "pass", details: `${(await store.read()).projects.length} managed projects; unconfigured projects do not block the control interface.` }] },
     cleanup: { start() {}, runOnce: async () => undefined, stop: () => pool.end() },
-    telegramAssistant: { start: async () => {}, stop: async () => {} },
+    telegramAssistant: agents,
     assertRepositoryReady: async () => { await store.read(); },
     // Codex and individual repositories are checked on activation, not at control-plane startup.
     assertCodexAuthenticated: async () => {},
