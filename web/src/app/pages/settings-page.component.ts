@@ -10,7 +10,7 @@ import { MessageModule } from 'primeng/message';
 import { TagModule } from 'primeng/tag';
 import { Observable, Subscription } from 'rxjs';
 
-import { ManagedProjectDto, ProjectDefinitionDto, RepositoryOptionDto, SettingsViewDto } from '../models/settings.dto';
+import { AgentOptionsDto, ManagedProjectDto, ProjectDefinitionDto, RepositoryOptionDto, SettingsViewDto } from '../models/settings.dto';
 import { SettingsApiService } from '../services/settings-api.service';
 import { SessionService } from '../services/session.service';
 import { canUseCapability } from '../utils/task-ui';
@@ -87,6 +87,30 @@ export class SettingsPageComponent implements OnInit {
   private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
   private readonly injector = inject(Injector);
 
+  agents?: AgentOptionsDto;
+  botToken = '';
+  private agentRevision = 0;
+
+  editAgents(): void {
+    const view = this.view();
+    if (!view?.agents) return;
+    const { status, botCredentialConfigured, ...options } = view.agents;
+    this.agents = options;
+    this.agentRevision = view.revision;
+  }
+
+  cancelAgents(): void {
+    this.botToken = '';
+    this.agents = undefined;
+  }
+
+  saveAgents(): void {
+    if (!this.agents || this.busy()) return;
+    const request = this.api.saveAgents(this.agents, this.botToken.trim(), this.agentRevision);
+    this.botToken = '';
+    this.mutate(request, 'Настройки агентов сохранены. Воркер применит их автоматически.', () => this.cancelAgents());
+  }
+
   readonly view = signal<SettingsViewDto | undefined>(undefined);
   readonly error = signal('');
   readonly notice = signal('');
@@ -115,6 +139,7 @@ export class SettingsPageComponent implements OnInit {
       if (!this.editing() && !this.rotating() && !this.busy()) this.refresh(false);
     }, 5000);
     this.destroy.onDestroy(() => {
+      this.cancelAgents();
       clearInterval(timer);
       this.connection.token = '';
       this.rotationToken = '';
@@ -281,6 +306,11 @@ export class SettingsPageComponent implements OnInit {
 
   private applyView(view: SettingsViewDto): void {
     this.view.set(view);
+    const session = this.session.session();
+    if (session && view.agents && view.agents.status !== 'pending' &&
+        canUseCapability(session, 'canRunProjectManager') !== view.agents.projectManagerEnabled) {
+      this.session.load();
+    }
     if (!view.allowedOrigins.includes(this.connection.origin)) {
       this.connection.origin = view.allowedOrigins[0] ?? '';
     }
@@ -318,6 +348,7 @@ export class SettingsPageComponent implements OnInit {
 
   private showError(error: unknown, focus = false): void {
     if (this.accessDenied(error)) {
+      this.cancelAgents();
       this.view.set(undefined);
       this.editing.set(false);
       this.resetRepositories();

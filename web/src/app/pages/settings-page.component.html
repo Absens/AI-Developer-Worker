@@ -32,6 +32,68 @@
       </section>
     }
 
+    @if (settings.agents; as state) {
+      <section class="surface settings-panel" aria-label="Агенты">
+        <div class="settings-section-header">
+          <div>
+            <h2>Агенты и Telegram</h2>
+            <p>Память {{ state.memoryEnabled ? 'включена' : 'выключена' }} · Project Manager {{ state.projectManagerEnabled ? 'включён' : 'выключен' }} · Telegram {{ state.telegramEnabled ? 'включён' : 'выключен' }}</p>
+          </div>
+          @if (!agents) {
+            <button pButton type="button" label="Настроить агентов" severity="secondary" (click)="editAgents()" [disabled]="busy()"></button>
+          }
+        </div>
+        @if (state.status === 'error') {
+          <p role="alert">Воркер не смог применить настройки. Проверьте токен и доступ к Telegram. Повторная попытка произойдёт автоматически.</p>
+        } @else if (state.status === 'pending') {
+          <p role="status">Ожидаем применения настроек воркером…</p>
+        }
+        @if (agents; as a) {
+          <form class="settings-form" (ngSubmit)="saveAgents()" ngNativeValidate>
+            <div class="settings-fields">
+              <label><input type="checkbox" name="memory" [(ngModel)]="a.memoryEnabled" /> Сохранять память проектов</label>
+              <label><input type="checkbox" name="manager" [(ngModel)]="a.projectManagerEnabled" /> Включить Project Manager</label>
+            </div>
+            <label><input type="checkbox" name="telegram" [(ngModel)]="a.telegramEnabled" /> Подключить Telegram</label>
+            @if (a.telegramEnabled) {
+              <small>Используйте отдельного бота. При запуске он отключит прежний webhook. Доступ получат только указанные администраторы в личных чатах.</small>
+              <div class="settings-fields">
+                <label class="field">Токен бота
+                  <input pInputText type="password" name="botToken" autocomplete="new-password" [(ngModel)]="botToken" [required]="!state.botCredentialConfigured"
+                    [placeholder]="state.botCredentialConfigured ? 'Оставьте пустым, чтобы сохранить токен' : 'Токен от BotFather'" />
+                </label>
+                <label class="field">ID администраторов через запятую
+                  <input pInputText name="admins" [(ngModel)]="a.adminIds" required placeholder="123456789" />
+                </label>
+                <label><input type="checkbox" name="tasks" [(ngModel)]="a.taskCreationEnabled" /> Разрешить создание задач</label>
+                <label class="field">Проект для самоулучшения
+                  <select name="self" [(ngModel)]="a.selfImprovementRepository">
+                    <option value="">Отключено</option>
+                    @for (project of settings.projects; track project.id) {
+                      <option [value]="project.id">{{ project.desired.name }}{{ project.enabled && project.active ? '' : ' (ожидает активации)' }}</option>
+                    }
+                  </select>
+                </label>
+              </div>
+              <label><input type="checkbox" name="cto" [(ngModel)]="a.ctoEnabled" /> Ежедневный отчёт CTO</label>
+              @if (a.ctoEnabled) {
+                <div class="settings-fields">
+                  <label class="field">ID администратора-получателя<input pInputText name="recipient" [(ngModel)]="a.ctoAdminId" required /></label>
+                  <label class="field">Время отправки<input pInputText type="time" name="time" [(ngModel)]="a.ctoTime" required /></label>
+                  <label class="field">Часовой пояс<input pInputText name="zone" [(ngModel)]="a.ctoTimeZone" required placeholder="Europe/Moscow" /></label>
+                  <label><input type="checkbox" name="codex" [(ngModel)]="a.ctoUseCodex" /> Использовать Codex для отчёта</label>
+                </div>
+              }
+            }
+            <div class="settings-section-header">
+              <button pButton type="submit" label="Сохранить настройки агентов" [disabled]="busy()"></button>
+              <button pButton type="button" label="Отмена" severity="secondary" (click)="cancelAgents()" [disabled]="busy()"></button>
+            </div>
+          </form>
+        }
+      </section>
+    }
+
     <div class="settings-columns" [class.settings-columns--setup]="!settings.connections.length">
       <section class="surface settings-panel" aria-labelledby="settings-gitlab-heading">
         <header class="settings-section-header">
