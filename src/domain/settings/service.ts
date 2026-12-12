@@ -1,3 +1,5 @@
+import { agentDefaults, updateAgents, type ManagedAgents } from "./agents.js";
+import type { ProjectManagerApiDependencies } from "../../observability/taskTrackerHumanApi.js";
 import { randomUUID } from "node:crypto";
 import { TokenCipher } from "./tokenCipher.js";
 import { object, revision, string, validateDefinition, validateOrigin } from "./validation.js";
@@ -50,11 +52,27 @@ export class ManagedSettingsService {
     private readonly gateway: SettingsGateway,
     readonly workspace: SettingsWorkspace,
     private readonly allowedOrigins: string[],
+    private readonly initialMemoryEnabled = false,
   ) {}
+
+  projectManager?: ProjectManagerApiDependencies;
+  agentStatus: "pending" | "ready" | "error" = "pending";
+  appliedAgentRevision = 0;
+
+  async saveAgents(input: Record<string, unknown>, expected: number, actor: string) {
+    await this.store.change(revision(expected), actor, "agents_updated", data => updateAgents(data, input, this.cipher));
+  }
+
+  telegramToken(agents: ManagedAgents) {
+    return agents.encryptedToken ? this.cipher.open(agents.encryptedToken, "telegram") : undefined;
+  }
 
   async view() {
     const data = await this.store.read();
-    return { revision: data.revision, connections: data.connections.map(c => ({ id: c.id, name: c.name, origin: c.origin, revision: c.revision, credentialConfigured: true })),
+    return { revision: data.revision,
+      agents: { ...(data.agents?.options ?? { ...agentDefaults, memoryEnabled: this.initialMemoryEnabled }), botCredentialConfigured: Boolean(data.agents?.encryptedToken),
+        status: this.appliedAgentRevision === (data.agents?.revision ?? 0) ? this.agentStatus : "pending" },
+      connections: data.connections.map(c => ({ id: c.id, name: c.name, origin: c.origin, revision: c.revision, credentialConfigured: true })),
       projects: data.projects, workers: await this.store.workers(), allowedOrigins: this.allowedOrigins };
   }
 

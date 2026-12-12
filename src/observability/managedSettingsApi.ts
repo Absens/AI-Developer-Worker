@@ -15,7 +15,9 @@ export const handleManagedSettingsRequest = async (
   if (!["POST", "PUT"].includes(method)) throw new SettingsError(405, "Метод не поддерживается.");
   const body = object(input); const expected = revision(body.expectedRevision);
   let status = 200;
-  if (method === "POST" && route === "/settings/connections") {
+  if (method === "PUT" && route === "/settings/agents") {
+    await service.saveAgents(body, expected, actor);
+  } else if (method === "POST" && route === "/settings/connections") {
     await service.addConnection(body, expected, actor); status = 201;
   } else if (method === "POST" && /^\/settings\/connections\/[^/]+\/rotate$/.test(route)) {
     await service.rotateConnection(route.split("/")[3]!, body.token, expected, actor);

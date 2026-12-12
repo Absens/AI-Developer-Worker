@@ -41,4 +41,31 @@ describe('Managed settings UI', () => {
     fixture.componentInstance.refresh(); http.expectOne('/api/settings').flush({ error: 'denied' }, { status: 403, statusText: 'Forbidden' });
     expect(fixture.componentInstance.view()).toBeUndefined(); fixture.destroy();
   });
+  it('pins the agent edit revision and clears the token before the response', () => {
+    const fixture = TestBed.createComponent(SettingsPageComponent);
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    const agents = { telegramEnabled: false, adminIds: '', taskCreationEnabled: false, projectManagerEnabled: false,
+      memoryEnabled: false, selfImprovementRepository: '', ctoEnabled: false, ctoAdminId: '', ctoTime: '09:00',
+      ctoTimeZone: 'UTC', ctoUseCodex: false, botCredentialConfigured: false, status: 'ready' };
+    http.expectOne('/api/settings').flush({ ...empty, agents });
+    const component = fixture.componentInstance;
+    component.editAgents();
+    component.agents!.telegramEnabled = true;
+    component.agents!.adminIds = '42';
+    component.botToken = 'test-secret';
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Токен бота');
+    component.refresh();
+    http.expectOne('/api/settings').flush({ ...empty, agents, revision: 1 });
+    component.saveAgents();
+    expect(component.botToken).toBe('');
+    const request = http.expectOne('/api/settings/agents');
+    expect(request.request.method).toBe('PUT');
+    expect(request.request.body.expectedRevision).toBe(0);
+    expect(request.request.body.botToken).toBe('test-secret');
+    request.flush({ error: 'Настройки изменились' }, { status: 409, statusText: 'Conflict' });
+    expect(component.agents?.adminIds).toBe('42');
+    fixture.destroy();
+  });
 });

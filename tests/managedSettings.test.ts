@@ -190,3 +190,36 @@ it("does not apply a stale candidate when settings change during checkout valida
   const project = (await f.store.read()).projects[0]!;
   expect(project.status).toBe("pending"); expect(project.active).toBeUndefined();
 });
+
+it("serializes managed agent reloads, recovers from startup failures and stops on disable", async () => {
+  const { ManagedAgentsController } = await import("../src/managedAgents.js");
+  const { loadManagedBootstrap } = await import("../src/domain/settings/bootstrap.js");
+  const { fleet } = loadManagedBootstrap({ SETTINGS_ENCRYPTION_KEY: key, SETTINGS_WORKSPACE_ROOT: "/tmp/settings-test",
+    TASK_TRACKER_DATABASE_URL: "postgres://test:test@localhost/test", SETTINGS_GITLAB_ORIGINS: "https://gitlab.example.test" });
+  const { service, store } = fixture();
+  const start = vi.fn(async () => {}).mockRejectedValueOnce(new Error("network"));
+  const stop = vi.fn(async () => {});
+  const telegram = vi.fn(() => ({ start, stop }));
+  const controller = new ManagedAgentsController({ settings: service, root: "/tmp/settings-test", fleet,
+    profiles: [], profile: vi.fn(), manager: () => undefined, telegram, warn: vi.fn() });
+  const options = { ...(await service.view()).agents, telegramEnabled: true, adminIds: "42", memoryEnabled: true,
+    projectManagerEnabled: true, botToken: "12345:" + "x".repeat(35) };
+  await service.saveAgents(options, 0, "admin");
+  await controller.refresh();
+  expect(service.agentStatus).toBe("error");
+  expect(stop).toHaveBeenCalledTimes(1);
+  await Promise.all([controller.refresh(), controller.refresh()]);
+  expect(service.agentStatus).toBe("ready");
+  expect(controller.fleet.memory?.enabled).toBe(true);
+  expect(controller.fleet.projectManager?.enabled).toBe(true);
+  expect(telegram).toHaveBeenCalledWith(expect.objectContaining({ telegramAssistant: expect.objectContaining({
+    adminUserIds: ["42"], mode: "polling", groupMode: "private_only", botToken: options.botToken,
+  }) }));
+  await store.change(1, "test", "unrelated", () => {});
+  await controller.refresh();
+  expect(start).toHaveBeenCalledTimes(2);
+  await service.saveAgents({ ...options, telegramEnabled: false }, 2, "admin");
+  await controller.refresh();
+  await controller.stop();
+  expect(stop).toHaveBeenCalledTimes(2);
+});

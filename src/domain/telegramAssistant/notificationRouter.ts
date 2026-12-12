@@ -26,6 +26,7 @@ export interface TelegramNotificationRouterOptions {
   observability?: Pick<ObservabilityTelemetry, "incrementCounter">;
   clock?: () => Date;
   retryStaleMs?: number;
+  allowedPrivateChats?: readonly string[];
 }
 
 const DEFAULT_RETRY_STALE_MS = 5 * 60 * 1000;
@@ -38,9 +39,11 @@ export class TelegramNotificationRouter {
   private readonly observability?: Pick<ObservabilityTelemetry, "incrementCounter">;
   private readonly clock: () => Date;
   private readonly retryStaleMs: number;
+  private readonly allowedPrivateChats?: readonly string[];
 
   public constructor(options: TelegramNotificationRouterOptions) {
     this.store = options.store;
+    this.allowedPrivateChats = options.allowedPrivateChats;
     this.telegram = options.telegram;
     this.taskTracker = options.taskTracker;
     this.logger = options.logger;
@@ -51,7 +54,9 @@ export class TelegramNotificationRouter {
 
   public async scanSubscribedTasks(): Promise<void> {
     const subscriptions = await this.store.listAllTaskSubscriptions();
-    const subscriptionsByTaskId = groupSubscriptionsByTaskId(subscriptions);
+    const subscriptionsByTaskId = groupSubscriptionsByTaskId(subscriptions.filter(sub =>
+      !this.allowedPrivateChats || this.allowedPrivateChats.includes(String(sub.chatId)),
+    ));
 
     const failures: unknown[] = [];
     for (const [taskId, taskSubscriptions] of subscriptionsByTaskId.entries()) {

@@ -41,6 +41,7 @@ export interface ManagedProject {
   lastError?: string;
 }
 export interface SettingsDocument {
+  agents?: import("./agents.js").ManagedAgents;
   revision: number;
   connections: ManagedConnection[];
   projects: ManagedProject[];

@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { SessionService } from './session.service';
-import { ProjectCatalogEntry, ProjectDefinitionDto, RepositoryOptionDto, SettingsViewDto } from '../models/settings.dto';
+import { AgentOptionsDto, ProjectCatalogEntry, ProjectDefinitionDto, RepositoryOptionDto, SettingsViewDto } from '../models/settings.dto';
 
 @Injectable({ providedIn: 'root' })
 export class SettingsApiService {
@@ -9,6 +9,9 @@ export class SettingsApiService {
   private readonly session = inject(SessionService);
   private url(path = ''): string { return `${this.session.apiPath()}/settings${path}`; }
   read() { return this.http.get<SettingsViewDto>(this.url()); }
+  saveAgents(options: AgentOptionsDto, botToken: string, expectedRevision: number) {
+    return this.http.put<SettingsViewDto>(this.url('/agents'), { ...options, botToken, expectedRevision });
+  }
   connect(input: { name: string; origin: string; token: string }, expectedRevision: number) {
     return this.http.post<SettingsViewDto>(this.url('/connections'), { ...input, expectedRevision });
   }

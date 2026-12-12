@@ -11,6 +11,7 @@ export interface ManagedProjectDto {
   status: 'draft' | 'pending' | 'ready' | 'error' | 'paused'; lastError?: string;
 }
 export interface SettingsViewDto {
+  agents?: AgentOptionsDto & { botCredentialConfigured: boolean; status: "pending" | "ready" | "error" };
   revision: number;
   allowedOrigins: string[];
   connections: { id: string; name: string; origin: string; revision: number; credentialConfigured: boolean }[];
@@ -28,4 +29,18 @@ export interface ProjectCatalogEntry {
   tags: string[];
   repositoryPath?: string;
   gitlabHost?: string;
+}
+
+export interface AgentOptionsDto {
+  telegramEnabled: boolean;
+  adminIds: string;
+  taskCreationEnabled: boolean;
+  projectManagerEnabled: boolean;
+  memoryEnabled: boolean;
+  selfImprovementRepository: string;
+  ctoEnabled: boolean;
+  ctoAdminId: string;
+  ctoTime: string;
+  ctoTimeZone: string;
+  ctoUseCodex: boolean;
 }

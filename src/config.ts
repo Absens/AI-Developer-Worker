@@ -1209,7 +1209,7 @@ const parseTelegramAssistantGroupMode = (
     "all_messages",
   ] as const);
 
-const parseTelegramAssistantConfig = (
+export const parseTelegramAssistantConfig = (
   env: NodeJS.ProcessEnv,
   rawValue?: Record<string, unknown>,
 ): TelegramAssistantConfig => {

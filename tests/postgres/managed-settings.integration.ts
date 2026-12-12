@@ -86,3 +86,15 @@ it("rolls back invalid changes without advancing version or audit", async () => 
   expect((await store.read()).revision).toBe(0);
   expect((await f.db.query("SELECT * FROM managed_settings_audit")).rows).toHaveLength(0);
 });
+
+it("persists managed agents without exposing the bot token in the registry or audit", async () => {
+  const f = await start();
+  const settings = service(new PostgresSettingsStore(f.newPool()));
+  const botToken = "12345:" + "t".repeat(35);
+  await settings.saveAgents({ ...(await settings.view()).agents, telegramEnabled: true, adminIds: "42", botToken }, 0, "admin");
+  await f.closePools();
+  const reopened = service(new PostgresSettingsStore(f.newPool()));
+  const data = await reopened.store.read();
+  expect(reopened.telegramToken(data.agents!)).toBe(botToken);
+  expect(JSON.stringify([data, await reopened.view(), (await f.newPool().query("SELECT * FROM managed_settings_audit")).rows])).not.toContain(botToken);
+});
