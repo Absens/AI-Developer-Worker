@@ -4,13 +4,14 @@ WORKDIR /workspace
 
 ARG CODEX_CLI_VERSION=0.167.0
 ENV CODEX_HOME=/codex-home
+ENV VISUAL_QA_CHROMIUM_PATH=/usr/bin/chromium
 ENV TASK_TRACKER_UI_STATIC_DIR=/workspace/web/dist/task-tracker-console/browser
 
 RUN set -eu; \
   for attempt in 1 2 3 4 5; do \
     if apt-get update -o Acquire::Retries=5 \
       && apt-get install -y -o Acquire::Retries=5 --no-install-recommends \
-        git curl jq ripgrep ca-certificates openssh-client; then \
+        git curl jq ripgrep ca-certificates openssh-client chromium fonts-liberation; then \
       break; \
     fi; \
     if [ "$attempt" = "5" ]; then \

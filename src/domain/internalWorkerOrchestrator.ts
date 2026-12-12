@@ -993,7 +993,7 @@ export class InternalWorkerOrchestrator {
 
     await this.taskTracker.setStatus(task.id, "validating", "Internal task validation started.");
     await this.workflow.recordTaskStep(task.id, { kind: "validate", status: "running" });
-    let validation = await this.validateRepositoryState(context, task.id);
+    let validation = await this.validateRepositoryState(context, task);
     if (!validation.changed) {
       await this.recordFailureMemory(context, {
         issue,
@@ -1060,7 +1060,7 @@ export class InternalWorkerOrchestrator {
         outputSummary: implementationSummary,
       });
       await this.taskTracker.setStatus(task.id, "validating", "Re-running validation after fix.");
-      validation = await this.validateRepositoryState(context, task.id);
+      validation = await this.validateRepositoryState(context, task);
     }
 
     if (!isValidationSuccessful(validation)) {
@@ -1183,7 +1183,7 @@ export class InternalWorkerOrchestrator {
 
       await this.taskTracker.setStatus(task.id, "validating", "Internal review fix validation started.");
       await this.workflow.recordTaskStep(task.id, { kind: "validate", status: "running" });
-      let validation = await this.validateRepositoryState(context, task.id);
+      let validation = await this.validateRepositoryState(context, task);
       let attempt = 0;
       while (!isValidationSuccessful(validation) && attempt < context.config.maxReviewFixAttempts) {
         attempt += 1;
@@ -1227,7 +1227,7 @@ export class InternalWorkerOrchestrator {
           return true;
         }
         await this.taskTracker.setStatus(task.id, "validating", "Re-running validation after review fix.");
-        validation = await this.validateRepositoryState(context, task.id);
+        validation = await this.validateRepositoryState(context, task);
       }
 
       if (!isValidationSuccessful(validation)) {
@@ -1647,8 +1647,9 @@ export class InternalWorkerOrchestrator {
 
   private async validateRepositoryState(
     context: InternalExecutionContext,
-    taskId: string,
+    task: TaskRecord,
   ): Promise<ValidationResult> {
+    const taskId = task.id;
     await this.recordWorkflowEvent(context, taskId, {
       type: "validation_started",
       status: "info",
@@ -1673,6 +1674,7 @@ export class InternalWorkerOrchestrator {
     }
     await this.assertExecutionLease(taskId);
     const gates = await runQualityGates(context.config, {
+      codex: context.codex, task,
       cwd: context.config.repoPath,
       logger: this.logger,
     });

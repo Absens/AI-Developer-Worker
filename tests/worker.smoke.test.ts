@@ -1,10 +1,10 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SelfImprovement } from "../src/domain/telegramAssistant/selfImprovement.js";
 import { buildApplication } from "../src/app.js";
@@ -275,6 +275,7 @@ describe("worker smoke", () => {
   const cleanupPaths: string[] = [];
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     while (cleanupPaths.length > 0) {
       const path = cleanupPaths.pop();
       if (path) {
@@ -409,7 +410,8 @@ describe("worker smoke", () => {
     }
   }, SMOKE_TEST_TIMEOUT_MS);
 
-  it.each(["native", "self-improvement"])("processes a %s task end-to-end without Yandex comments", async (mode) => {
+  const chrome = [process.env.VISUAL_QA_CHROMIUM_PATH, "/usr/bin/google-chrome", "/usr/bin/chromium"].find(p => p && existsSync(p));
+  it.each(["native", "self-improvement", ...(chrome ? ["visual-qa"] : [])])("processes a %s task end-to-end without Yandex comments", async (mode) => {
     const workspace = createTempWorkspace();
     cleanupPaths.push(workspace);
 
@@ -417,6 +419,7 @@ describe("worker smoke", () => {
     const seedPath = join(workspace, "seed");
     const repoPath = join(workspace, "project");
     const codexScriptPath = join(workspace, "codex-internal-smoke.js");
+    if (mode === "visual-qa") vi.stubEnv("VISUAL_QA_CHROMIUM_PATH", chrome);
 
     runGit(["init", "--bare", remotePath], workspace);
     runGit(["init", "--initial-branch=main", seedPath], workspace);
@@ -449,6 +452,19 @@ describe("worker smoke", () => {
         "const outputPath = outputIndex >= 0 ? args[outputIndex + 1] : undefined;",
         "const stdin = fs.readFileSync(0, 'utf8');",
         "const isAnalysis = stdin.includes('Mode: analysis-only');",
+        `const visual = ${mode === "visual-qa"};`,
+        "if (visual && stdin.includes('visual QA reviewer')) {",
+        "  const images = args.flatMap((v,i) => v === '--image' ? [fs.readFileSync(args[i+1])] : []);",
+        "  if (images.length !== 2 || images[0].readUInt32BE(16) !== 1440 || images[1].readUInt32BE(16) !== 390) process.exit(5);",
+        "  if (!stdin.includes('MR is published.') || args.includes('resume') || !args.includes('read-only')) process.exit(6);",
+        "  fs.writeFileSync(outputPath, JSON.stringify({desktop:[],mobile:[]}));",
+        "  process.exit(0);",
+        "}",
+        "if (visual && !isAnalysis) {",
+        "  const fixed = stdin.includes('горизонтальная прокрутка');",
+        "  fs.mkdirSync('site', {recursive:true});",
+        "  fs.writeFileSync('site/index.html', '<!doctype html><main style=width:' + (fixed ? '100%' : '900px') + '>Example</main>');",
+        "}",
         "const target = path.join(process.cwd(), 'internal-output.txt');",
         "if (outputPath) {",
         "  fs.writeFileSync(outputPath, isAnalysis ? 'READY_FOR_IMPLEMENTATION\\n' : 'internal implementation complete\\n', 'utf8');",
@@ -470,6 +486,7 @@ describe("worker smoke", () => {
         TASK_TRACKER_PROVIDER: "internal",
         TASK_TRACKER_STORAGE: "memory",
         TASK_INTAKE_MODE: "standalone",
+        ...(mode === "visual-qa" ? { VISUAL_QA_DIR: "site", VISUAL_QA_PATH: "/catalog" } : {}),
         YANDEX_SYNC_ENABLED: "false",
         GITLAB_URL: `http://127.0.0.1:${mockServer.port}/gitlab`,
         GITLAB_TOKEN: "gitlab-token",
@@ -531,6 +548,11 @@ describe("worker smoke", () => {
         "feature/ai-task-" + taskId,
       );
       expect(runGit(["rev-list", "--count", "main..HEAD"], repoPath)).toBe("1");
+      if (mode === "visual-qa") {
+        expect(task.qualityGateRuns.map(run => run.status)).toEqual(["failed", "passed"]);
+        expect(readFileSync(join(repoPath, "site/index.html"), "utf8")).toContain("100%");
+        expect(runGit(["ls-files"], repoPath)).not.toContain(".png");
+      }
       expect(task.status).toBe("review");
       expect(task.decisions.some((decision) => decision.kind === "analysis")).toBe(true);
       expect(task.qualityGateRuns.at(-1)).toMatchObject({ status: "passed" });

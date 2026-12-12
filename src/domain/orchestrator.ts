@@ -2530,6 +2530,7 @@ export class WorkerOrchestrator {
     }
 
     const gates = await runQualityGates(this.config, {
+      codex: this.codex, task: issue,
       cwd: this.config.repoPath,
       logger: this.logger,
     });
