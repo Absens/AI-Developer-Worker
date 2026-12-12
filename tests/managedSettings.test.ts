@@ -202,7 +202,7 @@ it("serializes managed agent reloads, recovers from startup failures and stops o
   const telegram = vi.fn(() => ({ start, stop }));
   const controller = new ManagedAgentsController({ settings: service, root: "/tmp/settings-test", fleet,
     profiles: [], profile: vi.fn(), manager: () => undefined, telegram, warn: vi.fn() });
-  const options = { ...(await service.view()).agents, telegramEnabled: true, adminIds: "42", memoryEnabled: true,
+  const options = { ...(await service.view()).agents, independentReviewerEnabled: true, telegramEnabled: true, adminIds: "42", memoryEnabled: true,
     projectManagerEnabled: true, botToken: "12345:" + "x".repeat(35) };
   await service.saveAgents(options, 0, "admin");
   await controller.refresh();
@@ -211,6 +211,7 @@ it("serializes managed agent reloads, recovers from startup failures and stops o
   await Promise.all([controller.refresh(), controller.refresh()]);
   expect(service.agentStatus).toBe("ready");
   expect(controller.fleet.memory?.enabled).toBe(true);
+  expect((await service.view()).agents.independentReviewerEnabled).toBe(true);
   expect(controller.fleet.projectManager?.enabled).toBe(true);
   expect(telegram).toHaveBeenCalledWith(expect.objectContaining({ telegramAssistant: expect.objectContaining({
     adminUserIds: ["42"], mode: "polling", groupMode: "private_only", botToken: options.botToken,

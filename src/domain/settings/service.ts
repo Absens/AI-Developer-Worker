@@ -70,7 +70,7 @@ export class ManagedSettingsService {
   async view() {
     const data = await this.store.read();
     return { revision: data.revision,
-      agents: { ...(data.agents?.options ?? { ...agentDefaults, memoryEnabled: this.initialMemoryEnabled }), botCredentialConfigured: Boolean(data.agents?.encryptedToken),
+      agents: { ...agentDefaults, memoryEnabled: this.initialMemoryEnabled, ...data.agents?.options, botCredentialConfigured: Boolean(data.agents?.encryptedToken),
         status: this.appliedAgentRevision === (data.agents?.revision ?? 0) ? this.agentStatus : "pending" },
       connections: data.connections.map(c => ({ id: c.id, name: c.name, origin: c.origin, revision: c.revision, credentialConfigured: true })),
       projects: data.projects, workers: await this.store.workers(), allowedOrigins: this.allowedOrigins };
@@ -214,6 +214,7 @@ export class ManagedSettingsService {
     if (!project.enabled || !project.active) return undefined;
     const connection = this.connection(data, project.active.definition.connectionId);
     return { project: structuredClone(project), active: structuredClone(project.active),
+      independentReviewerEnabled: data.agents?.options.independentReviewerEnabled ?? false,
       connection: { id: connection.id, origin: connection.origin, revision: connection.revision,
         token: this.cipher.open(connection.encryptedToken, connection.id) } };
   }

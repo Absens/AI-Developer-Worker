@@ -2366,6 +2366,7 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env, options: { allo
       false,
     ),
     codexQuestionMarker: env.CODEX_QUESTION_MARKER?.trim() || "AI_QUESTION:",
+    independentReviewerEnabled: parseBooleanFlag(env.INDEPENDENT_REVIEWER_ENABLED, "INDEPENDENT_REVIEWER_ENABLED", false),
     codexSelfReviewEnabled: parseBooleanFlag(
       env.CODEX_SELF_REVIEW_ENABLED,
       "CODEX_SELF_REVIEW_ENABLED",
@@ -2718,6 +2719,7 @@ const buildSingleRepositoryFleetConfig = (
       progressLogIntervalMs: config.codexProgressLogIntervalMs,
       logFullEvents: config.codexLogFullEvents,
       questionMarker: config.codexQuestionMarker,
+      independentReviewerEnabled: config.independentReviewerEnabled,
       selfReviewEnabled: config.codexSelfReviewEnabled,
       selfReviewMaxFixAttempts: config.codexSelfReviewMaxFixAttempts,
     },
@@ -3190,6 +3192,9 @@ const loadFleetConfigFromFile = (
         false,
       ),
       questionMarker: env.CODEX_QUESTION_MARKER?.trim() || "AI_QUESTION:",
+      independentReviewerEnabled: env.INDEPENDENT_REVIEWER_ENABLED?.trim()
+        ? parseBooleanFlag(env.INDEPENDENT_REVIEWER_ENABLED, "INDEPENDENT_REVIEWER_ENABLED", false)
+        : optionalBoolean(codex.independentReviewerEnabled, "codex.independentReviewerEnabled", false),
       selfReviewEnabled: env.CODEX_SELF_REVIEW_ENABLED?.trim()
         ? parseBooleanFlag(
             env.CODEX_SELF_REVIEW_ENABLED,
@@ -3279,6 +3284,7 @@ export const buildRepositoryRuntimeConfig = (
   codexProgressLogIntervalMs: globalConfig.codex.progressLogIntervalMs,
   codexLogFullEvents: globalConfig.codex.logFullEvents,
   codexQuestionMarker: globalConfig.codex.questionMarker,
+  independentReviewerEnabled: globalConfig.codex.independentReviewerEnabled,
   codexSelfReviewEnabled: globalConfig.codex.selfReviewEnabled,
   codexSelfReviewMaxFixAttempts: globalConfig.codex.selfReviewMaxFixAttempts,
   maxFixAttempts: globalConfig.maxFixAttempts,

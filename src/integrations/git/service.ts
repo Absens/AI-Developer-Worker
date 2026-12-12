@@ -203,8 +203,24 @@ export class RepositoryGitService implements GitService {
     }
   }
 
-  async push(branch: string): Promise<void> {
+  async getReviewBaseSha(): Promise<string> {
+    const base = this.config.baseBranch;
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(base)) throw new PermanentTaskError("Invalid review base.");
+    const result = await this.run(`git merge-base refs/heads/${base} HEAD`);
+    if (result.exitCode !== 0) throw new PermanentTaskError("Cannot determine review base.");
+    return result.stdout.trim();
+  }
+
+  async push(branch: string, reviewedCommit?: string): Promise<void> {
     await this.ensureRepositoryPrepared();
+    if (reviewedCommit !== undefined) {
+      if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(reviewedCommit) || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(branch)) {
+        throw new PermanentTaskError("Invalid reviewed commit or destination.");
+      }
+      const flags = this.config.gitCommitNoVerify ? "--no-verify " : "";
+      await this.ensureSuccess(`git push ${flags}origin ${reviewedCommit}:refs/heads/${branch}`);
+      return;
+    }
     const pushCommand = this.config.gitCommitNoVerify
       ? `git push --no-verify -u origin ${branch}`
       : `git push -u origin ${branch}`;

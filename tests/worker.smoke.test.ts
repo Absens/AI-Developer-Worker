@@ -271,6 +271,16 @@ const startMockServer = async () => {
   };
 };
 
+const reviewerStub = [
+  "if (stdin.includes('independent code reviewer')) {",
+  "  if (args.includes('resume') || args[args.indexOf('--sandbox') + 1] !== 'read-only' || !args.includes('--output-schema')) process.exit(3);",
+  "  const commit = require('node:child_process').execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();",
+  "  if (!stdin.includes(commit)) process.exit(4);",
+  "  fs.writeFileSync(outputPath, JSON.stringify({commit, verdict:'approve', summary:'Reviewed', blockers:[], warnings:['Check docs']}));",
+  "  process.exit(0);",
+  "}",
+];
+
 describe("worker smoke", () => {
   const cleanupPaths: string[] = [];
 
@@ -327,13 +337,14 @@ describe("worker smoke", () => {
         `const argsLogPath = ${JSON.stringify(codexArgsPath)};`,
         "const imagePaths = args.flatMap((arg, index) => arg === '--image' ? [args[index + 1]] : []);",
         "fs.appendFileSync(argsLogPath, JSON.stringify(args) + '\\n', 'utf8');",
+        "const outputIndex = args.indexOf('--output-last-message');",
+        "const outputPath = outputIndex >= 0 ? args[outputIndex + 1] : undefined;",
+        "const stdin = fs.readFileSync(0, 'utf8');",
+        ...reviewerStub,
         "if (imagePaths.length === 0 || imagePaths.some((imagePath) => !imagePath || !fs.existsSync(imagePath))) {",
         "  process.stderr.write('expected --image path to exist\\n');",
         "  process.exit(2);",
         "}",
-        "const outputIndex = args.indexOf('--output-last-message');",
-        "const outputPath = outputIndex >= 0 ? args[outputIndex + 1] : undefined;",
-        "const stdin = fs.readFileSync(0, 'utf8');",
         "const isAnalysis = stdin.includes('Mode: analysis-only');",
         "const target = path.join(process.cwd(), 'smoke-output.txt');",
         "if (outputPath) {",
@@ -352,6 +363,7 @@ describe("worker smoke", () => {
     const mockServer = await startMockServer();
     try {
       const env = {
+        INDEPENDENT_REVIEWER_ENABLED: "true",
         TRACKER_TOKEN: "tracker-token",
         TRACKER_ORG_ID: "org-id",
         TRACKER_DEFAULT_QUEUE: "FRONTEND",
@@ -388,6 +400,7 @@ describe("worker smoke", () => {
         { query: '"Queue": "FRONTEND" AND "Tags": "ai_dev"' },
       ]);
       expect(mockServer.transitions).toEqual(["start", "review"]);
+      expect(mockServer.trackerComments.some(c => c.text.includes("Reviewer ·") && c.text.includes("Check docs"))).toBe(true);
       expect(mockServer.mergeRequests).toHaveLength(1);
       expect(mockServer.mergeRequests[0]?.description).toContain("## Summary");
       expect(mockServer.mergeRequests[0]?.description).toContain("## Testing");
@@ -449,6 +462,7 @@ describe("worker smoke", () => {
         "const outputPath = outputIndex >= 0 ? args[outputIndex + 1] : undefined;",
         "const stdin = fs.readFileSync(0, 'utf8');",
         "const isAnalysis = stdin.includes('Mode: analysis-only');",
+        ...reviewerStub,
         "const target = path.join(process.cwd(), 'internal-output.txt');",
         "if (outputPath) {",
         "  fs.writeFileSync(outputPath, isAnalysis ? 'READY_FOR_IMPLEMENTATION\\n' : 'internal implementation complete\\n', 'utf8');",
@@ -470,6 +484,7 @@ describe("worker smoke", () => {
         TASK_TRACKER_PROVIDER: "internal",
         TASK_TRACKER_STORAGE: "memory",
         TASK_INTAKE_MODE: "standalone",
+        INDEPENDENT_REVIEWER_ENABLED: "true",
         YANDEX_SYNC_ENABLED: "false",
         GITLAB_URL: `http://127.0.0.1:${mockServer.port}/gitlab`,
         GITLAB_TOKEN: "gitlab-token",
@@ -532,6 +547,10 @@ describe("worker smoke", () => {
       );
       expect(runGit(["rev-list", "--count", "main..HEAD"], repoPath)).toBe("1");
       expect(task.status).toBe("review");
+      const commit = runGit(["rev-parse", "HEAD"], repoPath);
+      expect(runGit(["rev-parse", "refs/heads/feature/ai-task-" + taskId], remotePath)).toBe(commit);
+      expect(task.events.find(event => event.kind === "independent_review")?.payload)
+        .toMatchObject({ commit, verdict: "approve", warnings: ["Check docs"] });
       expect(task.decisions.some((decision) => decision.kind === "analysis")).toBe(true);
       expect(task.qualityGateRuns.at(-1)).toMatchObject({ status: "passed" });
       expect(task.mergeRequests.at(-1)).toMatchObject({

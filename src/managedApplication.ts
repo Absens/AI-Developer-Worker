@@ -58,6 +58,7 @@ export const buildManagedProjectRuntimeConfig = (
   const profile = managedProfile(snapshot.project.id, snapshot.active, repoPath);
   const config: AppConfig = {
     ...buildRepositoryRuntimeConfig(fleet, profile),
+    independentReviewerEnabled: snapshot.independentReviewerEnabled,
     gitlabUrl: snapshot.connection.origin,
     gitlabToken: snapshot.connection.token,
     gitRepositoryToken: snapshot.connection.token,

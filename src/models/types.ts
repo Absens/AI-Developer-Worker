@@ -549,6 +549,7 @@ export interface AppConfig {
   codexProgressLogIntervalMs: number;
   codexLogFullEvents: boolean;
   codexQuestionMarker: string;
+  independentReviewerEnabled?: boolean;
   codexSelfReviewEnabled: boolean;
   codexSelfReviewMaxFixAttempts: number;
   maxFixAttempts: number;
@@ -637,6 +638,7 @@ export interface CodexGlobalConfig {
   progressLogIntervalMs: number;
   logFullEvents: boolean;
   questionMarker: string;
+  independentReviewerEnabled?: boolean;
   selfReviewEnabled: boolean;
   selfReviewMaxFixAttempts: number;
 }
@@ -1006,7 +1008,8 @@ export interface GitService {
   getChangedFilesFromBase(): Promise<string[]>;
   getHeadSha(): Promise<string>;
   commit(message: string): Promise<void>;
-  push(branch: string): Promise<void>;
+  getReviewBaseSha?(): Promise<string>;
+  push(branch: string, reviewedCommit?: string): Promise<void>;
 }
 
 export interface GitLabService {

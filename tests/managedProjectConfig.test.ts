@@ -37,6 +37,7 @@ it("uses the pinned gates and repair budget instead of newly saved settings", ()
   };
   const active = { revision: 2, definition: pinned, cloneUrl: "https://gitlab.test/team/repo.git" };
   const snapshot: ManagedExecutionSnapshot = {
+    independentReviewerEnabled: true,
     active,
     connection: { id: "connection", origin: "https://gitlab.test", token: "fixture-token", revision: 1 },
     project: {
@@ -51,6 +52,7 @@ it("uses the pinned gates and repair budget instead of newly saved settings", ()
 
   const { profile, config } = buildManagedProjectRuntimeConfig(fleet, repoPath, snapshot);
 
+  expect(config.independentReviewerEnabled).toBe(true);
   expect(profile.repoPath).toBe(repoPath);
   expect(buildQualityGates(config).filter(({ command }) => command).map(({ id, command }) => [id, command]))
     .toEqual([
