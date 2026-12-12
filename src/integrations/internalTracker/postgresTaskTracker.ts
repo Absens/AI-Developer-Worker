@@ -481,7 +481,7 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
     this.redactMaxChars = options.redactMaxChars ?? 4000;
   }
 
-  async getRepositoryTaskSummary(repositoryName: string, waitingLimit: number): Promise<RepositoryTaskSummary> {
+  async getRepositoryTaskSummary(repositoryName: string, waitingLimit: number, since?: Date): Promise<RepositoryTaskSummary> {
     const counts = await this.db.query<{ status: string; count: number }>(
       "SELECT status, count(*)::int AS count FROM tasks WHERE repository_name = $1 GROUP BY status",
       [repositoryName],
@@ -491,7 +491,16 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
        ORDER BY updated_at ASC, id ASC LIMIT $2`,
       [repositoryName, waitingLimit],
     );
+    const activity = since ? await this.db.query<{ created: number; completed: number }>(
+      `SELECT
+         (SELECT count(*)::int FROM tasks WHERE repository_name = $1 AND created_at >= $2) AS created,
+         (SELECT count(DISTINCT e.task_id)::int FROM task_events e JOIN tasks t ON t.id = e.task_id
+          WHERE t.repository_name = $1 AND e.created_at >= $2
+            AND e.kind = 'task_status_changed' AND e.payload->>'to' = 'done') AS completed`,
+      [repositoryName, since.toISOString()],
+    ) : undefined;
     return {
+      ...(activity?.rows[0] ? { activity: activity.rows[0] } : {}),
       statusCounts: Object.fromEntries(counts.rows.map(({ status, count }) => [status, count])),
       oldestWaitingIds: waiting.rows.map(({ id }) => id),
     };

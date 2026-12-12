@@ -13,6 +13,7 @@ import {
   ProjectManagerOrchestrator,
   type ProjectManagerStore,
 } from "./domain/projectManager/index.js";
+import { CtoReportScheduler } from "./domain/telegramAssistant/ctoReport.js";
 import { buildRepositoryContext } from "./domain/repositoryContext.js";
 import {
   InMemoryTelegramAssistantStore,
@@ -570,6 +571,9 @@ const createTelegramAssistantController = (
   if (!config.botToken) {
     throw new Error("Telegram assistant requires a bot token when enabled.");
   }
+  if (config.ctoReport && !internalTaskTracker) {
+    throw new Error("TELEGRAM_CTO_ENABLED requires TASK_TRACKER_PROVIDER=internal.");
+  }
   const webhook = config.mode === "webhook" ? config.webhook : undefined;
   if (fleetConfig.preflightOnly && config.mode === "webhook" && !webhook) {
     return noopTelegramAssistantController;
@@ -626,6 +630,17 @@ const createTelegramAssistantController = (
         taskTracker: internalTaskTracker,
         logger,
         ...(observability ? { observability } : {}),
+      })
+    : undefined;
+  const cto = config.ctoReport && internalTaskTracker && !fleetConfig.preflightOnly
+    ? new CtoReportScheduler({
+        config: config.ctoReport,
+        tracker: internalTaskTracker,
+        repositories: fleetConfig.repositories.map((repo) => repo.name),
+        telegram: telegramClient,
+        store,
+        codex: assistantCodex,
+        onError: () => logger.warn("Daily CTO report failed. Will retry on next check."),
       })
     : undefined;
   const service = new TelegramAssistantService({
@@ -766,6 +781,7 @@ const createTelegramAssistantController = (
         webhookRegistered = true;
       }
       startNotificationInterval();
+      cto?.start();
       started = true;
     },
     async runCleanupOnce(): Promise<void> {
@@ -780,6 +796,7 @@ const createTelegramAssistantController = (
         }
       } finally {
         stopNotificationInterval();
+        await cto?.stop();
         started = false;
         await pool?.end();
       }

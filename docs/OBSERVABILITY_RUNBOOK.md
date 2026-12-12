@@ -198,6 +198,12 @@ Preflight проверяет `TELEGRAM_ASSISTANT_ENABLED`, token, совмест
 - `TELEGRAM_DIGITAL_TWIN_*` создаёт долговременные Codex-сессии; заранее определите согласие, persona version, reset policy, параметры шифрования и `TELEGRAM_DIGITAL_TWIN_REDACTED_RETENTION_DAYS` / `TELEGRAM_DIGITAL_TWIN_FULL_TEXT_RETENTION_DAYS`.
 - События задач (`ready`, `claimed`, `awaiting_human`, MR, failed, done) возвращаются подписчикам без сырых логов. Ответ в активном Telegram prompt соотносится с конкретным вопросом задачи и при необходимости требует `TELEGRAM_CONFIRM_WRITE_ACTIONS=true`.
 
+### Диагностика ежедневной сводки
+
+Проверьте [настройки AI CTO](TELEGRAM_TASK_INTAKE.md), часовой пояс и доступность личного диалога командой `/cto`. Для защиты от повторов между воркерами используйте общую PostgreSQL с одинаковой конфигурацией проектов. Ключ `cto-daily:<adminId>` отделён от позиции polling. В `telegram_assistant_offsets` хранится местная дата последней доставки в формате YYYYMMDD. В режиме memory отметка теряется при перезапуске.
+
+При ошибке отправки в журнале появляется `Daily CTO report failed`. Воркер повторит попытку в следующую минуту, сохранив текст в памяти на текущий день. Если Telegram принял сообщение и запись даты прервалась, работающий процесс повторяет запись. При сбое процесса в этот момент или потере подтверждения Telegram возможен дубль.
+
 Документация Telegram Bot API: [getUpdates](https://core.telegram.org/bots/api#getupdates), [setWebhook](https://core.telegram.org/bots/api#setwebhook), [sendMessage](https://core.telegram.org/bots/api#sendmessage), [answerCallbackQuery](https://core.telegram.org/bots/api#answercallbackquery), [privacy mode](https://core.telegram.org/bots/features#privacy-mode), [Business users](https://core.telegram.org/bots/features#business-users).
 
 ## Отключение

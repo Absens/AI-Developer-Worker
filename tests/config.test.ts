@@ -242,6 +242,24 @@ describe("config", () => {
     });
   });
 
+  it("validates the private CTO recipient and schedule only when enabled", () => {
+    const env = {
+      ...baseFleetEnv(),
+      TELEGRAM_ASSISTANT_ENABLED: "true",
+      TELEGRAM_ASSISTANT_BOT_TOKEN: "test",
+      TELEGRAM_ADMIN_USER_IDS: "101",
+      TELEGRAM_CTO_ADMIN_ID: "101",
+      TELEGRAM_CTO_ENABLED: "true",
+    };
+    expect(loadFleetConfig(env).telegramAssistant?.ctoReport).toEqual({
+      adminId: "101", time: "09:00", timeZone: "UTC", useCodex: false,
+    });
+    expect(loadFleetConfig({ ...env, TELEGRAM_CTO_ENABLED: "false" }).telegramAssistant?.ctoReport).toBeUndefined();
+    expect(() => loadFleetConfig({ ...env, TELEGRAM_CTO_ADMIN_ID: "102" })).toThrow(/CTO_ADMIN_ID/);
+    expect(() => loadFleetConfig({ ...env, TELEGRAM_CTO_TIME: "24:00" })).toThrow(/CTO_TIME/);
+    expect(() => loadFleetConfig({ ...env, TELEGRAM_CTO_TIME_ZONE: "bad-zone" })).toThrow(/CTO_TIME_ZONE/);
+  });
+
   it("requires a bot token when Telegram assistant is enabled", () => {
     expect(() =>
       loadFleetConfig({

@@ -273,16 +273,24 @@ export class InMemoryTaskTrackerClient implements TaskTrackerClient {
     this.redactMaxChars = options.redactMaxChars ?? 4000;
   }
 
-  async getRepositoryTaskSummary(repositoryName: string, waitingLimit: number): Promise<RepositoryTaskSummary> {
+  async getRepositoryTaskSummary(repositoryName: string, waitingLimit: number, since?: Date): Promise<RepositoryTaskSummary> {
     const statusCounts: Record<string, number> = {};
     const waiting: TaskRecord[] = [];
+    const activity = { created: 0, completed: 0 };
     for (const task of this.tasks.values()) {
       if (task.repositoryName !== repositoryName) continue;
       statusCounts[task.status] = (statusCounts[task.status] ?? 0) + 1;
       if (task.status === "awaiting_human") waiting.push(task);
+      if (since) {
+        if (Date.parse(task.createdAt) >= since.getTime()) activity.created++;
+        if (task.events.some((event) => event.kind === "task_status_changed" &&
+          event.payload?.to === "done" && Date.parse(event.createdAt) >= since.getTime())) {
+          activity.completed++;
+        }
+      }
     }
     waiting.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id));
-    return { statusCounts, oldestWaitingIds: waiting.slice(0, waitingLimit).map((task) => task.id) };
+    return { statusCounts, ...(since ? { activity } : {}), oldestWaitingIds: waiting.slice(0, waitingLimit).map((task) => task.id) };
   }
 
   async listTasks(input: ListTasksInput = {}): Promise<TaskRecord[]> {

@@ -44,6 +44,7 @@ import {
   type TelegramTaskCandidate,
 } from "./entityResolver.js";
 import { sortTaskEvents, type TelegramNotificationRouter } from "./notificationRouter.js";
+import { buildCtoReport } from "./ctoReport.js";
 import { routeTelegramIntent } from "./intentRouter.js";
 import { validateTelegramAttachment } from "./media.js";
 import { canHandleBusinessMessage } from "./profileAutomation.js";
@@ -482,6 +483,23 @@ export class TelegramAssistantService {
     }
 
     const actor = resolveTelegramActor(this.config, message);
+    if (message.text?.trim().toLowerCase() === "/cto") {
+      if (message.source !== "bot_private" || actor.role !== "admin" ||
+          String(message.chatId) !== String(message.userId)) {
+        await this.sendPlainMessage(message, UNAUTHORIZED_MESSAGE);
+        return undefined;
+      }
+      if (!this.taskTracker?.getRepositoryTaskSummary) {
+        await this.sendPlainMessage(message, TASK_TRACKER_UNAVAILABLE_MESSAGE);
+        return undefined;
+      }
+      const text = await buildCtoReport({
+        tracker: this.taskTracker,
+        repositories: this.repositories.map((repo) => repo.name),
+      }, new Date(), this.config.ctoReport?.timeZone ?? "UTC");
+      await this.telegram.sendMessage({ chatId: String(message.chatId), text, disableWebPagePreview: true });
+      return undefined;
+    }
     const intent = routeTelegramIntent(message.text, {
       projectQaEnabled: this.isProjectQaEnabledForMessage(message),
     });

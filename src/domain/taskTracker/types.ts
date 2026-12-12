@@ -818,10 +818,11 @@ export interface RecoverAbandonedTaskInput {
 export interface RepositoryTaskSummary {
   statusCounts: Record<string, number>;
   oldestWaitingIds: string[];
+  activity?: { created: number; completed: number };
 }
 
 export interface TaskTrackerClient {
-  getRepositoryTaskSummary?(repositoryName: string, waitingLimit: number): Promise<RepositoryTaskSummary>;
+  getRepositoryTaskSummary?(repositoryName: string, waitingLimit: number, since?: Date): Promise<RepositoryTaskSummary>;
   recoverAbandonedTask(taskId: string, input: RecoverAbandonedTaskInput): Promise<TaskRecord>;
   listTasks(input?: ListTasksInput): Promise<TaskRecord[]>;
   listActiveLeases(): Promise<TaskLeaseRecord[]>;

@@ -184,7 +184,7 @@ const baseTelegramAssistantConfig = (): TelegramAssistantConfig => ({
   allowedUserIds: ["10"],
   developerUserIds: ["10"],
   operatorUserIds: [],
-  adminUserIds: [],
+  adminUserIds: ["42"],
   groupMode: "mentions_and_replies",
   userTaskCreationDailyLimit: 20,
   userCodexQaDailyLimit: 50,
@@ -540,6 +540,13 @@ describe("Telegram assistant smoke", () => {
     expect(await store.getOffset("default")).toBe(108);
     expect(notificationsAfterFirstScan).toHaveLength(1);
     expect(notificationsAfterSecondScan).toHaveLength(1);
+    await service.handleUpdate(messageUpdate({ updateId: 198, messageId: 298, text: "/cto" }));
+    await service.handleUpdate(messageUpdate({
+      updateId: 199, messageId: 299, chatId: 42, userId: 42, text: "/cto",
+    }));
+    const reports = telegramServer.sentMessages.filter((entry) => String(entry.body.text).includes("AI CTO"));
+    expect(reports).toHaveLength(1);
+    expect(reports[0]?.body).toMatchObject({ chat_id: "42", text: expect.stringContaining("developer") });
     await service.handleUpdate(messageUpdate({
       updateId: 201, messageId: 301, text: "подпиши на task_existing",
     }));
