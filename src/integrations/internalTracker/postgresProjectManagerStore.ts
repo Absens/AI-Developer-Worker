@@ -1,3 +1,4 @@
+import { acquireConnection } from "./connection.js";
 import { randomUUID } from "node:crypto";
 
 import type { QueryResultRow } from "pg";
@@ -29,13 +30,11 @@ import type {
   RejectProjectGoalInput,
 } from "../../domain/projectManager/types.js";
 import type { TaskActor } from "../../domain/taskTracker/types.js";
-import type { PostgresPoolLike, PostgresQueryable } from "./postgresTaskTracker.js";
+import type { PostgresQueryable } from "./postgresTaskTracker.js";
 
 export interface PostgresProjectManagerStoreOptions {
   now?: () => Date;
 }
-
-type TransactionClient = PostgresQueryable & { release?: () => void };
 
 type ProjectManagerRunRow = QueryResultRow & {
   id: string;
@@ -118,9 +117,6 @@ type ProjectGoalTaskRow = QueryResultRow & {
   link_type: string;
   created_at: Date | string;
 };
-
-const isPoolLike = (value: PostgresQueryable): value is PostgresPoolLike =>
-  typeof (value as { connect?: unknown }).connect === "function";
 
 const toIso = (value: Date | string): string =>
   value instanceof Date ? value.toISOString() : value;
@@ -880,9 +876,7 @@ export class PostgresProjectManagerStore implements ProjectManagerStore {
   private async withTransaction<T>(
     callback: (client: PostgresQueryable) => Promise<T>,
   ): Promise<T> {
-    const client: TransactionClient = isPoolLike(this.db)
-      ? await this.db.connect()
-      : this.db;
+    const client = await acquireConnection(this.db);
     try {
       await client.query("BEGIN");
       const result = await callback(client);

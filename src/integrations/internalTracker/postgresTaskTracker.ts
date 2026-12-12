@@ -1,3 +1,4 @@
+import { acquireConnection } from "./connection.js";
 import { latestUnambiguousQuestion } from "../../domain/taskTracker/clarification.js";
 import { randomUUID } from "node:crypto";
 
@@ -131,8 +132,6 @@ export interface PostgresTaskTrackerOptions {
   redactionEnabled?: boolean;
   redactMaxChars?: number;
 }
-
-type TransactionClient = PostgresQueryable & { release?: () => void };
 
 type TaskRow = QueryResultRow & {
   id: string;
@@ -296,9 +295,6 @@ const eventRegistrationKey = (input: TaskEventInput): string | undefined => {
   const value = input.payload?.registrationKey;
   return typeof value === "string" && value.length > 0 ? value : undefined;
 };
-
-const isPoolLike = (value: PostgresQueryable): value is PostgresPoolLike =>
-  typeof (value as { connect?: unknown }).connect === "function";
 
 const toIso = (value: Date | string): string =>
   value instanceof Date ? value.toISOString() : value;
@@ -2365,9 +2361,7 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
   private async withTransaction<T>(
     callback: (client: PostgresQueryable) => Promise<T>,
   ): Promise<T> {
-    const client: TransactionClient = isPoolLike(this.db)
-      ? await this.db.connect()
-      : this.db;
+    const client = await acquireConnection(this.db);
     try {
       await client.query("BEGIN");
       const result = await callback(client);

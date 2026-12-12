@@ -1,7 +1,7 @@
+import { acquireConnection } from "../../integrations/internalTracker/connection.js";
 import type { QueryResultRow } from "pg";
 
 import type {
-  PostgresPoolLike,
   PostgresQueryable,
 } from "../../integrations/internalTracker/postgresTaskTracker.js";
 import type {
@@ -54,8 +54,6 @@ import type {
 export interface PostgresTelegramAssistantStoreOptions {
   now?: () => Date;
 }
-
-type TransactionClient = PostgresQueryable & { release?: () => void };
 
 type OffsetRow = QueryResultRow & {
   offset_value: number | string;
@@ -259,9 +257,6 @@ const TERMINAL_ACTIVE_TASK_QUESTION_PROMPT_STATUSES:
 
 const TERMINAL_NOTIFICATION_DELIVERY_STATUSES =
   new Set<TelegramNotificationDeliveryStatus>(["sent", "failed"]);
-
-const isPoolLike = (value: PostgresQueryable): value is PostgresPoolLike =>
-  typeof (value as { connect?: unknown }).connect === "function";
 
 const toIso = (value: Date | string): string =>
   value instanceof Date ? value.toISOString() : value;
@@ -649,9 +644,7 @@ export class PostgresTelegramAssistantStore implements TelegramAssistantStore {
     updateId: number,
     operation: () => Promise<void>,
   ): Promise<boolean> {
-    const client: TransactionClient = isPoolLike(this.db)
-      ? await this.db.connect()
-      : this.db;
+    const client = await acquireConnection(this.db);
     let locked = false;
     try {
       await client.query("SELECT pg_advisory_lock(hashtext($1))", [
@@ -687,9 +680,7 @@ export class PostgresTelegramAssistantStore implements TelegramAssistantStore {
     leaseKey: string,
     operation: () => Promise<T>,
   ): Promise<T | undefined> {
-    const client: TransactionClient = isPoolLike(this.db)
-      ? await this.db.connect()
-      : this.db;
+    const client = await acquireConnection(this.db);
     let locked = false;
     try {
       const result = await client.query<{ locked: boolean }>(
@@ -2163,9 +2154,7 @@ export class PostgresTelegramAssistantStore implements TelegramAssistantStore {
   private async withTransaction<T>(
     callback: (client: PostgresQueryable) => Promise<T>,
   ): Promise<T> {
-    const client: TransactionClient = isPoolLike(this.db)
-      ? await this.db.connect()
-      : this.db;
+    const client = await acquireConnection(this.db);
     try {
       await client.query("BEGIN");
       const result = await callback(client);
