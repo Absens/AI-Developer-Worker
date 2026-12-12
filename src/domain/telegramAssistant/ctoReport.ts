@@ -4,7 +4,10 @@ import type { TelegramClient } from "../../integrations/telegram/client.js";
 import type { TelegramAssistantCodexService } from "./assistantCodex.js";
 import type { TelegramAssistantStore } from "./store.js";
 
+import type { AssistantLearning } from "./learning.js";
+
 interface ReportSources {
+  learning?: Pick<AssistantLearning, "dailySuggestion">;
   tracker: TaskTrackerClient;
   repositories: readonly string[];
   codex?: Pick<TelegramAssistantCodexService, "answerProjectQuestion">;
@@ -66,8 +69,17 @@ export const buildCtoReport = async (
       " · Сбои " + totals.failed + " · На проверке " + totals.review,
   ];
   if (actions.length) parts.push("С чего начать\n" + actions.map((a, i) => (i + 1) + ". " + a).join("\n"));
+  let suggestion: string | undefined;
+  if (sources.learning) {
+    try {
+      suggestion = await sources.learning.dailySuggestion(repositories, now);
+    } catch {
+      suggestion = "Проверка памяти недоступна. Проверь memory:validate.";
+    }
+  }
+  const budget = suggestion ? 3250 - suggestion.length - 40 : 3250;
   for (const [index, project] of projects.entries()) {
-    if (parts.join("\n\n").length + project.line.length > 3250) {
+    if (parts.join("\n\n").length + project.line.length > budget) {
       parts.push("В общих числах учтено ещё проектов — " + (projects.length - index));
       break;
     }
@@ -86,6 +98,8 @@ export const buildCtoReport = async (
       // The tracker summary remains useful when the optional model is unavailable.
     }
   }
+  // Keep the approval commands out of the model input.
+  if (suggestion) parts.push(suggestion);
   return parts.join("\n\n");
 };
 
