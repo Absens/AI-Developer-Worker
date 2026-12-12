@@ -452,6 +452,7 @@ describe("worker smoke", () => {
         "const outputPath = outputIndex >= 0 ? args[outputIndex + 1] : undefined;",
         "const stdin = fs.readFileSync(0, 'utf8');",
         "const isAnalysis = stdin.includes('Mode: analysis-only');",
+        "const target = path.join(process.cwd(), 'internal-output.txt');",
         `const visual = ${mode === "visual-qa"};`,
         "if (visual && stdin.includes('visual QA reviewer')) {",
         "  const images = args.flatMap((v,i) => v === '--image' ? [fs.readFileSync(args[i+1])] : []);",
@@ -465,7 +466,6 @@ describe("worker smoke", () => {
         "  fs.mkdirSync('site', {recursive:true});",
         "  fs.writeFileSync('site/index.html', '<!doctype html><main style=width:' + (fixed ? '100%' : '900px') + '>Example</main>');",
         "}",
-        "const target = path.join(process.cwd(), 'internal-output.txt');",
         "if (outputPath) {",
         "  fs.writeFileSync(outputPath, isAnalysis ? 'READY_FOR_IMPLEMENTATION\\n' : 'internal implementation complete\\n', 'utf8');",
         "}",
@@ -483,10 +483,10 @@ describe("worker smoke", () => {
     try {
       const env = {
         NODE_ENV: "test",
+        ...(mode === "visual-qa" ? { VISUAL_QA_DIR: "site", VISUAL_QA_PATH: "/catalog" } : {}),
         TASK_TRACKER_PROVIDER: "internal",
         TASK_TRACKER_STORAGE: "memory",
         TASK_INTAKE_MODE: "standalone",
-        ...(mode === "visual-qa" ? { VISUAL_QA_DIR: "site", VISUAL_QA_PATH: "/catalog" } : {}),
         YANDEX_SYNC_ENABLED: "false",
         GITLAB_URL: `http://127.0.0.1:${mockServer.port}/gitlab`,
         GITLAB_TOKEN: "gitlab-token",

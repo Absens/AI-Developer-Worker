@@ -126,9 +126,9 @@ new → triage → ready → claimed → analyzing
 
 **Предварительный intake review** (`TASK_INTAKE_REVIEW_ENABLED`) оценивает качество постановки задачи и может вернуть `ready`, `needs_clarification`, `needs_decomposition` или `reject_as_invalid`. Это **не полноценная автоматическая проверка реальности бага по Sentry/браузеру**.
 
-**[Visual QA](docs/VALIDATION_POLICY.md#visual-qa)** проверяет страницу статической сборки в Chromium на двух размерах экрана и возвращает замечания исполнителю для исправления. Включается отдельно для каждого проекта.
+**Quality gates:** `typecheck → lint → tests → build → security_scan → sast → coverage → visual_regression`. Вы задаёте команды целевого проекта; если команда gate не сконфигурирована, соответствующий этап может быть пропущен. Самопроверка `CODEX_SELF_REVIEW_ENABLED` существует в поддерживающем её (direct Yandex) конвейере и по умолчанию выключена; она не заменяет независимое ревью всех MR.
 
-**Quality gates:** `typecheck → lint → tests → build → security_scan → sast → coverage → visual_regression → visual_qa`. Вы задаёте команды целевого проекта; если команда gate не сконфигурирована, соответствующий этап может быть пропущен. Самопроверка `CODEX_SELF_REVIEW_ENABLED` существует в поддерживающем её (direct Yandex) конвейере и по умолчанию выключена; она не заменяет независимое ревью всех MR.
+**[Visual QA](docs/VALIDATION_POLICY.md#visual-qa)** проверяет страницу статической сборки в Chromium на двух размерах экрана и возвращает замечания исполнителю для исправления. Включается отдельно для каждого проекта.
 
 ### 2. Внутренний трекер и операции человека
 
