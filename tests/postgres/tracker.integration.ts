@@ -1,3 +1,5 @@
+import { PostgresTelegramAssistantStore } from "../../src/domain/telegramAssistant/postgresStore.js";
+import { collectProjectSignals } from "../../src/domain/projectManager/signalCollector.js";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -26,6 +28,50 @@ afterEach(async () => {
   const current = fixture;
   fixture = undefined;
   await current?.dispose();
+});
+
+it("removes a Telegram subscription only for the selected chat", async () => {
+  const f = await start();
+  const store = new PostgresTelegramAssistantStore(f.db);
+  for (const chatId of [1, 2]) {
+    await store.upsertTaskSubscription({
+      id: String(chatId), taskId: "task_123", chatId, conversationKey: "bot_private:" + chatId,
+      createdAt: f.now().toISOString(), updatedAt: f.now().toISOString(),
+    });
+  }
+  await store.removeTaskSubscription("1");
+  await store.removeTaskSubscription("1");
+  expect((await store.listAllTaskSubscriptions()).map((entry) => entry.chatId)).toEqual([2]);
+});
+
+it("counts daily activity once per task, excluding other projects and old events", async () => {
+  const f = await start();
+  const { tracker } = f.newWorker("cto");
+  await tracker.createTask(taskInput("old"));
+  await tracker.appendEvent("old", { kind: "task_status_changed", source: "worker_agent", payload: { to: "done" } });
+  f.advance(90_000_000);
+  await tracker.createTask(taskInput("today"));
+  await tracker.createTask(taskInput("other", "repo-b"));
+  for (const id of ["today", "today", "other"]) {
+    await tracker.appendEvent(id, { kind: "task_status_changed", source: "worker_agent", payload: { to: "done" } });
+  }
+  const summary = await tracker.getRepositoryTaskSummary("repo-a", 1, new Date(f.now().getTime() - 86_400_000));
+  expect(summary.activity).toEqual({ created: 1, completed: 1 });
+});
+
+it("counts the whole project and keeps older blockers in a limited sample", async () => {
+  const f = await start();
+  const { tracker } = f.newWorker("signals");
+  await tracker.createTask(taskInput("old"));
+  await f.db.query("UPDATE tasks SET status = 'awaiting_human' WHERE id = 'old'");
+  f.advance(1000);
+  await tracker.createTask(taskInput("recent"));
+  await tracker.createTask(taskInput("other", "repo-b"));
+  const snapshot = await collectProjectSignals({ taskTracker: tracker, repositoryName: "repo-a", limit: 1 });
+  expect(snapshot.totalTasks).toBe(2);
+  expect(snapshot.statusCounts).toEqual({ awaiting_human: 1, ready: 1 });
+  expect(snapshot.waitingForHuman.map((task) => task.id)).toEqual(["old"]);
+  expect(snapshot.readyTasks).toHaveLength(0);
 });
 
 describe("real PostgreSQL migrations and operational checks", () => {

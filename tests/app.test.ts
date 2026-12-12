@@ -569,6 +569,44 @@ describe("application wiring", () => {
     ]);
   });
 
+  it("requires a configured self-improvement repository and administrator", () => {
+    const env = {
+      WORKER_CONFIG_FILE: createTelegramWebhookConfigFile(),
+      NODE_ENV: "test",
+      GITLAB_URL: "https://gitlab.example.com/",
+      GITLAB_TOKEN: "gitlab-token",
+      TELEGRAM_SELF_IMPROVEMENT_REPOSITORY: "developer",
+    };
+    expect(() => buildApplication(env)).toThrow(/TELEGRAM_ADMIN_USER_IDS/);
+    const enabled = { ...env, TELEGRAM_ADMIN_USER_IDS: "42" };
+    expect(() => buildApplication({ ...enabled, TELEGRAM_SELF_IMPROVEMENT_REPOSITORY: "unknown" }))
+      .toThrow(/existing profile/);
+    expect(buildApplication(enabled).config.telegramAssistant?.selfImprovementRepository).toBe("developer");
+  });
+
+  it("sends a due CTO report on webhook startup only to the selected administrator", async () => {
+    const reports: unknown[] = [];
+    vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit) => {
+      if (String(input).endsWith("/sendMessage")) reports.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify({ ok: true, result: true }));
+    });
+    const app = buildApplication({
+      WORKER_CONFIG_FILE: createTelegramWebhookConfigFile(),
+      NODE_ENV: "test",
+      GITLAB_URL: "https://gitlab.example.com/",
+      GITLAB_TOKEN: "gitlab-token",
+      TELEGRAM_ADMIN_USER_IDS: "101,202",
+      TELEGRAM_CTO_ENABLED: "true",
+      TELEGRAM_CTO_ADMIN_ID: "202",
+      TELEGRAM_CTO_TIME: "00:00",
+    });
+    await app.telegramAssistant.start();
+    await app.telegramAssistant.stop();
+    expect(reports).toEqual([expect.objectContaining({
+      chat_id: "202", text: expect.stringContaining("AI CTO"),
+    })]);
+  });
+
   it("retries a transient Telegram webhook startup failure", async () => {
     vi.useFakeTimers();
     const configFile = createTelegramWebhookConfigFile();

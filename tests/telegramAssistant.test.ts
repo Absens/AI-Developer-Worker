@@ -5529,6 +5529,28 @@ describe("TelegramAssistantService", () => {
     expect(await store.getOffset("default")).toBe(13);
   });
 
+  it("subscribes only to future events, preserves progress on repeat and unsubscribes", async () => {
+    const store = new InMemoryTelegramAssistantStore();
+    const task = taskFixture({ id: "task_123", events: [{
+      id: "old", taskId: "task_123", kind: "status_changed", source: "worker_agent",
+      createdAt: "2026-05-30T08:10:00.000Z",
+    }] });
+    const service = new TelegramAssistantService({
+      store, config: baseTelegramAssistantConfig(), taskTracker: readonlyTaskTracker([task]),
+      repositories: [], telegram: { sendMessage: vi.fn(), answerCallbackQuery: vi.fn() },
+    });
+    await service.handleUpdate(messageUpdate("подпиши на task_123 и task_456"));
+    expect(await store.listAllTaskSubscriptions()).toHaveLength(0);
+    await service.handleUpdate(messageUpdate("уведомь по task_123", { updateId: 101 }));
+    task.events.push({ ...task.events[0]!, id: "pending", createdAt: "2026-05-31T00:00:00Z" });
+    await service.handleUpdate(messageUpdate("подпиши на task_123", { updateId: 102 }));
+    expect(await store.listAllTaskSubscriptions()).toEqual([
+      expect.objectContaining({ taskId: "task_123", lastNotifiedEventId: "old" }),
+    ]);
+    await service.handleUpdate(messageUpdate("отпиши от task_123", { updateId: 103 }));
+    expect(await store.listAllTaskSubscriptions()).toHaveLength(0);
+  });
+
   it("answers task status from the internal task tracker for viewer users", async () => {
     const sendMessage = vi.fn();
     const store = new InMemoryTelegramAssistantStore();

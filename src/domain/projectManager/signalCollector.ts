@@ -107,12 +107,18 @@ export const collectProjectSignals = async (
   input: CollectProjectSignalsInput,
 ): Promise<ProjectSignalSnapshot> => {
   const now = input.now ?? new Date();
-  const tasks = (
-    await input.taskTracker.listTasks({
-      repositoryName: input.repositoryName,
-      limit: input.limit ?? 500,
-    })
-  ).filter((task) => task.repositoryName === input.repositoryName);
+  const { taskTracker, repositoryName } = input;
+  const limit = Math.min(500, Math.max(1, input.limit ?? 500));
+  const summary = await taskTracker.getRepositoryTaskSummary?.(repositoryName, Math.min(10, limit));
+  const recent = await taskTracker.listTasks({ repositoryName, limit });
+  const byId = new Map(recent.map((task) => [task.id, task]));
+  const oldest = await Promise.all((summary?.oldestWaitingIds ?? []).map(
+    (id) => byId.get(id) ?? taskTracker.getTask(id),
+  ));
+  const tasks = [...oldest, ...recent.filter((task) => !summary?.oldestWaitingIds.includes(task.id))]
+    .filter((task) => task.repositoryName === repositoryName)
+    .slice(0, limit);
+  const statusCounts = summary?.statusCounts ?? statusCountsFor(tasks);
   const signals = tasks.map(toTaskSignal);
   const activeLeases = (await input.taskTracker.listActiveLeases()).filter(
     (lease) => lease.repositoryName === input.repositoryName,
@@ -121,12 +127,14 @@ export const collectProjectSignals = async (
   return {
     repositoryName: input.repositoryName,
     generatedAt: now.toISOString(),
-    totalTasks: tasks.length,
-    statusCounts: statusCountsFor(tasks),
+    totalTasks: Object.values(statusCounts).reduce((sum, count) => sum + count, 0),
+    statusCounts,
+    sampledTasks: tasks.length,
     activeLeases: activeLeases.length,
+    // The prompt has a character limit. Keep the oldest human blockers first.
+    waitingForHuman: signals.filter((task) => task.status === "awaiting_human"),
     readyTasks: signals.filter((task) => task.status === "ready"),
     failedTasks: signals.filter((task) => task.status === "failed"),
-    waitingForHuman: signals.filter((task) => task.status === "awaiting_human"),
     repeatedFailures: signals.filter(
       (task) => task.failedAgentRuns > 1 || task.failedValidations > 1,
     ),

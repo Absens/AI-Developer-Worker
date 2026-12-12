@@ -1,3 +1,10 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseMemoryConfig } from "../src/config.js";
+import { FileMemoryStore } from "../src/domain/memoryStore.js";
+import { SelfImprovement } from "../src/domain/telegramAssistant/selfImprovement.js";
+import { AssistantLearning } from "../src/domain/telegramAssistant/learning.js";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -184,7 +191,7 @@ const baseTelegramAssistantConfig = (): TelegramAssistantConfig => ({
   allowedUserIds: ["10"],
   developerUserIds: ["10"],
   operatorUserIds: [],
-  adminUserIds: [],
+  adminUserIds: ["42"],
   groupMode: "mentions_and_replies",
   userTaskCreationDailyLimit: 20,
   userCodexQaDailyLimit: 50,
@@ -310,6 +317,66 @@ const businessMessageUpdate = (): TelegramUpdate => ({
 });
 
 describe("Telegram assistant smoke", () => {
+  it("only lets the private administrator propose and approve Developer improvements", async () => {
+    const tracker = new InMemoryTaskTrackerClient();
+    const server = new MockTelegramApiServer([]);
+    servers.push(server);
+    await server.start();
+    const profile = repositoryFixture();
+    const improvement = new SelfImprovement(tracker, profile, async () => ({
+      commit: "a".repeat(40),
+      files: new Map([["tests/demo.test.ts", "it.skip('demo', () => {});"]]),
+    }));
+    const service = new TelegramAssistantService({
+      config: baseTelegramAssistantConfig(), store: new InMemoryTelegramAssistantStore(),
+      repositories: [profile], improvement, taskTracker: tracker,
+      telegram: new TelegramClient({ botToken: "TOKEN", apiBaseUrl: server.baseUrl(), fetch }),
+    });
+    const send = async (updateId: number, text: string, userId = 42, chatId = userId) =>
+      service.handleUpdate(messageUpdate({ updateId, messageId: updateId, chatId, userId, text }));
+    await send(1, "/improve", 10);
+    expect(await tracker.listTasks()).toEqual([]);
+    await send(2, "/improve");
+    const approval = String(server.sentMessages.at(-1)?.body.text).split("\n")
+      .find((line) => line.startsWith("/improve_approve "));
+    expect(approval).toBeDefined();
+    await send(3, approval!, 10);
+    await send(4, approval!, 42, 43);
+    expect((await tracker.listTasks())[0]?.status).toBe("triage");
+    await send(5, approval!);
+    expect((await tracker.listTasks())[0]).toMatchObject({
+      status: "ready", proposal: { approvedBy: { id: "telegram:42" } },
+    });
+  });
+
+  it("accepts a memory decision only from a private administrator and only after approval", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "telegram-memory-"));
+    try {
+      const memory = new FileMemoryStore(parseMemoryConfig({ MEMORY_ENABLED: "true", MEMORY_DIR: dir }));
+      const server = new MockTelegramApiServer([]);
+      servers.push(server);
+      await server.start();
+      const service = new TelegramAssistantService({
+        config: baseTelegramAssistantConfig(), store: new InMemoryTelegramAssistantStore(),
+        repositories: [repositoryFixture()], learning: new AssistantLearning(memory),
+        telegram: new TelegramClient({ botToken: "TOKEN", apiBaseUrl: server.baseUrl(), fetch }),
+      });
+      const send = async (updateId: number, text: string, userId = 42, chatId = userId) =>
+        service.handleUpdate(messageUpdate({ updateId, messageId: updateId, chatId, userId, text }));
+      await send(1, "/remember developer Проверяй адаптивность.");
+      const preview = String(server.sentMessages.at(-1)?.body.text);
+      const approve = preview.split("\n").find((line) => line.startsWith("/approve_rule "));
+      expect(approve).toBeDefined();
+      await send(2, approve!, 10);
+      await send(3, approve!, 42, 43);
+      expect(await memory.loadPromptRules("developer")).toHaveLength(0);
+      await send(4, approve!);
+      expect(await memory.loadPromptRules("developer")).toMatchObject([{ instruction: "Проверяй адаптивность." }]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("processes polling, task creation, notifications, retries, and business guardrails", async () => {
     const store = new InMemoryTelegramAssistantStore();
     const taskTracker = new InMemoryTaskTrackerClient();
@@ -540,6 +607,30 @@ describe("Telegram assistant smoke", () => {
     expect(await store.getOffset("default")).toBe(108);
     expect(notificationsAfterFirstScan).toHaveLength(1);
     expect(notificationsAfterSecondScan).toHaveLength(1);
+    await service.handleUpdate(messageUpdate({ updateId: 198, messageId: 298, text: "/cto" }));
+    await service.handleUpdate(messageUpdate({
+      updateId: 199, messageId: 299, chatId: 42, userId: 42, text: "/cto",
+    }));
+    const reports = telegramServer.sentMessages.filter((entry) => String(entry.body.text).includes("AI CTO"));
+    expect(reports).toHaveLength(1);
+    expect(reports[0]?.body).toMatchObject({ chat_id: "42", text: expect.stringContaining("developer") });
+    await service.handleUpdate(messageUpdate({
+      updateId: 201, messageId: 301, text: "подпиши на task_existing",
+    }));
+    await taskTracker.appendEvent("task_existing", {
+      kind: "status_changed", source: "worker_agent", message: "Manual subscription event.",
+    });
+    await notificationRouter.scanSubscribedTasks();
+    await service.handleUpdate(messageUpdate({
+      updateId: 202, messageId: 302, text: "отпиши от task_existing",
+    }));
+    await taskTracker.appendEvent("task_existing", {
+      kind: "status_changed", source: "worker_agent", message: "After unsubscribe.",
+    });
+    await notificationRouter.scanSubscribedTasks();
+    const texts = telegramServer.sentMessages.map((entry) => String(entry.body.text));
+    expect(texts.filter((text) => text.includes("Manual subscription event."))).toHaveLength(1);
+    expect(texts.some((text) => text.includes("After unsubscribe."))).toBe(false);
     expect(telegramServer.sentMessages).toEqual(expect.not.arrayContaining([
       expect.objectContaining({
         body: expect.objectContaining({ business_connection_id: "bc_smoke" }),

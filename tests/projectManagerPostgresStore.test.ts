@@ -1077,8 +1077,10 @@ describePostgres("PostgresProjectManagerStore with real PostgreSQL", () => {
   });
 
   it("persists replan analyses and classified events through PostgreSQL constraints", async () => {
+    // Distinguish sequential writes so random UUIDs never decide the expected order.
+    let clock = Date.parse(baseTime);
     const store = new PostgresProjectManagerStore(pg, {
-      now: () => new Date(baseTime),
+      now: () => new Date(clock++),
     });
     const previousAnalysis = await recordTestAnalysis(store);
     const [goal] = await store.createGoalsFromAnalysis({

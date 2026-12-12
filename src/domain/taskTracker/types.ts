@@ -609,12 +609,14 @@ export interface ProposeTaskInput {
 }
 
 export interface ApproveProposalInput {
+  expectedRevisionNumber?: number;
   actor: TaskActor;
   reason?: string;
   idempotencyKey?: string;
 }
 
 export interface RejectProposalInput {
+  expectedRevisionNumber?: number;
   actor: TaskActor;
   reason: string;
   idempotencyKey?: string;
@@ -815,7 +817,14 @@ export interface RecoverAbandonedTaskInput {
   reason: string;
 }
 
+export interface RepositoryTaskSummary {
+  statusCounts: Record<string, number>;
+  oldestWaitingIds: string[];
+  activity?: { created: number; completed: number };
+}
+
 export interface TaskTrackerClient {
+  getRepositoryTaskSummary?(repositoryName: string, waitingLimit: number, since?: Date): Promise<RepositoryTaskSummary>;
   recoverAbandonedTask(taskId: string, input: RecoverAbandonedTaskInput): Promise<TaskRecord>;
   listTasks(input?: ListTasksInput): Promise<TaskRecord[]>;
   listActiveLeases(): Promise<TaskLeaseRecord[]>;

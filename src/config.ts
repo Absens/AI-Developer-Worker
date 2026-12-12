@@ -1565,6 +1565,35 @@ const parseTelegramAssistantConfig = (
     },
   };
 
+  const selfRepository = env.TELEGRAM_SELF_IMPROVEMENT_REPOSITORY?.trim();
+  if (selfRepository) {
+    if (!config.enabled || !config.adminUserIds.some((id) => /^[1-9]\d*$/.test(id))) {
+      throw new ConfigurationError("TELEGRAM_SELF_IMPROVEMENT_REPOSITORY requires Telegram Assistant and TELEGRAM_ADMIN_USER_IDS.");
+    }
+    config.selfImprovementRepository = selfRepository;
+  }
+
+  if (parseBooleanFlag(env.TELEGRAM_CTO_ENABLED, "TELEGRAM_CTO_ENABLED", false)) {
+    const adminId = env.TELEGRAM_CTO_ADMIN_ID?.trim() ?? "";
+    const time = env.TELEGRAM_CTO_TIME?.trim() ?? "09:00";
+    const timeZone = env.TELEGRAM_CTO_TIME_ZONE?.trim() ?? "UTC";
+    if (!config.enabled || !/^[1-9]\d*$/.test(adminId) || !config.adminUserIds.includes(adminId)) {
+      throw new ConfigurationError("TELEGRAM_CTO_ADMIN_ID must be a private user in TELEGRAM_ADMIN_USER_IDS with Telegram assistant enabled.");
+    }
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+      throw new ConfigurationError("TELEGRAM_CTO_TIME must be HH:mm.");
+    }
+    try {
+      new Intl.DateTimeFormat("en", { timeZone });
+    } catch {
+      throw new ConfigurationError("Invalid TELEGRAM_CTO_TIME_ZONE.");
+    }
+    config.ctoReport = {
+      adminId, time, timeZone,
+      useCodex: parseBooleanFlag(env.TELEGRAM_CTO_USE_CODEX, "TELEGRAM_CTO_USE_CODEX", false),
+    };
+  }
+
   if (config.media.allowedMimeTypes.length === 0) {
     config.media.allowedMimeTypes = [
       ...DEFAULT_TELEGRAM_ASSISTANT_CONFIG.media.allowedMimeTypes,

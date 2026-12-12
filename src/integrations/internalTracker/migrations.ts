@@ -1,3 +1,4 @@
+import { acquireConnection } from "./connection.js";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -6,7 +7,6 @@ import { fileURLToPath } from "node:url";
 import type { QueryResult, QueryResultRow } from "pg";
 
 import type {
-  PostgresPoolLike,
   PostgresQueryable,
 } from "./postgresTaskTracker.js";
 
@@ -24,8 +24,6 @@ export interface InternalTrackerMigrationStatus {
   pending: string[];
   missing: string[];
 }
-
-type TransactionClient = PostgresQueryable & { release?: () => void };
 
 const MIGRATION_TABLE = "internal_tracker_schema_migrations";
 const migrationDir = dirname(fileURLToPath(import.meta.url));
@@ -108,9 +106,6 @@ export const REQUIRED_INTERNAL_TRACKER_INDEXES = [
   "project_goal_tasks_task_idx",
 ] as const;
 
-const isPoolLike = (value: PostgresQueryable): value is PostgresPoolLike =>
-  typeof (value as { connect?: unknown }).connect === "function";
-
 const normalizeMigrationSqlForChecksum = (input: string): string =>
   input.replace(/\r\n?/g, "\n");
 
@@ -150,9 +145,9 @@ export const listInternalTrackerMigrations = (): InternalTrackerMigration[] => {
 
 const withMigrationConnection = async <T>(
   db: PostgresQueryable,
-  callback: (client: TransactionClient) => Promise<T>,
+  callback: (client: PostgresQueryable) => Promise<T>,
 ): Promise<T> => {
-  const client: TransactionClient = isPoolLike(db) ? await db.connect() : db;
+  const client = await acquireConnection(db);
   try {
     return await callback(client);
   } finally {

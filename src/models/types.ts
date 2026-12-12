@@ -282,7 +282,16 @@ export interface TelegramDigitalTwinConfig {
   ownerStylePrompt: string;
 }
 
+export interface CtoReportConfig {
+  adminId: string;
+  time: string;
+  timeZone: string;
+  useCodex: boolean;
+}
+
 export interface TelegramAssistantConfig {
+  selfImprovementRepository?: string;
+  ctoReport?: CtoReportConfig;
   enabled: boolean;
   botToken?: string;
   botUsername?: string;

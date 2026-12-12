@@ -4,6 +4,7 @@ import {
   readdir,
   readFile,
   rename,
+  rmdir,
   stat,
   writeFile,
 } from "node:fs/promises";
@@ -328,6 +329,35 @@ const validatePromptRules = (value: unknown): PromptRule[] => {
   return value.map((entry, index) => validatePromptRule(entry, `promptRules[${index}]`));
 };
 
+export interface LearningDecision {
+  rule: PromptRule;
+  state: "pending" | "approved" | "rejected" | "revoked";
+  actor: string;
+}
+
+const validateLearning = (value: unknown, repository: string): LearningDecision[] => {
+  if (!Array.isArray(value)) throw new Error("Expected an array of learning decisions.");
+  const ids = new Set<string>();
+  return value.map((item, index) => {
+    const path = "learning[" + index + "]";
+    const entry = requireRecord(item, path);
+    const rule = validatePromptRule(entry.rule, path + ".rule");
+    const state = entry.state;
+    if (state !== "pending" && state !== "approved" && state !== "rejected" && state !== "revoked") {
+      throw new Error(path + " has an invalid state.");
+    }
+    const actor = requireString(entry.actor, path + ".actor");
+    if (rule.repositoryName !== repository || ids.has(rule.id) ||
+        !/^learn-[a-f0-9]{12}$/.test(rule.id) ||
+        (state === "approved") !== (rule.approvalState === "approved") ||
+        (state !== "pending" && !/^telegram:[1-9]\d*$/.test(actor))) {
+      throw new Error(path + " has inconsistent learning metadata.");
+    }
+    ids.add(rule.id);
+    return { rule, state, actor };
+  });
+};
+
 const atomicWriteFile = async (path: string, content: string): Promise<void> => {
   await mkdir(dirname(path), { recursive: true });
   const tempPath = join(
@@ -462,12 +492,44 @@ export class FileMemoryStore implements MemoryStore {
     }
 
     await this.ensureRepository(repositoryName);
-    const path = join(this.repositoryDir(repositoryName), "prompt-rules.json");
+    let path = join(this.repositoryDir(repositoryName), "prompt-rules.json");
     try {
-      return validatePromptRules(parseJson(await readFile(path, "utf8"), path));
+      const manual = validatePromptRules(parseJson(await readFile(path, "utf8"), path));
+      path = join(this.repositoryDir(repositoryName), "learning.json");
+      const decisions = await this.readLearning(repositoryName);
+      return [...manual, ...decisions.filter((item) => item.state === "approved").map((item) => item.rule)];
     } catch (error) {
       this.handleInvalidMemory(repositoryName, path, error);
       return [];
+    }
+  }
+
+  private async readLearning(repositoryName: string): Promise<LearningDecision[]> {
+    const file = join(this.repositoryDir(repositoryName), "learning.json");
+    if (!(await fileExists(file))) return [];
+    return validateLearning(parseJson(await readFile(file, "utf8"), file), repositoryName);
+  }
+
+  async updateLearning<T>(
+    repositoryName: string,
+    change: (entries: LearningDecision[]) => T,
+  ): Promise<T> {
+    if (!this.config.enabled || this.isDisabled(repositoryName)) throw new Error("Memory unavailable.");
+    await this.ensureRepository(repositoryName);
+    const file = join(this.repositoryDir(repositoryName), "learning.json");
+    const lock = file + ".lock";
+    await mkdir(lock);
+    try {
+      const entries = await this.readLearning(repositoryName);
+      const before = JSON.stringify(entries);
+      const result = change(entries);
+      if (before !== JSON.stringify(entries)) {
+        const validated = validateLearning(entries, repositoryName);
+        await atomicWriteFile(file, JSON.stringify(validated, null, 2) + "\n");
+      }
+      return result;
+    } finally {
+      await rmdir(lock);
     }
   }
 
@@ -522,6 +584,11 @@ export class FileMemoryStore implements MemoryStore {
       validatePromptRules,
       addIssue,
     );
+    const decisions = await this.validateJsonFile(
+      join(repositoryDir, "learning.json"),
+      (value) => validateLearning(value, repositoryName),
+      addIssue,
+    );
     const failures = await this.validateJsonlFile(
       join(repositoryDir, "failures.jsonl"),
       validateFailureMemoryEntry,
@@ -537,7 +604,7 @@ export class FileMemoryStore implements MemoryStore {
       this.validatePromptRuleReferences(
         repositoryName,
         join(repositoryDir, "prompt-rules.json"),
-        promptRules,
+        [...promptRules, ...(decisions ?? []).map((entry) => entry.rule)],
         failures ?? [],
         reviewLearning ?? [],
         issues,

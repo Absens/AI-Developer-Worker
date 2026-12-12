@@ -27,6 +27,7 @@ import type { Logger } from "../../utils/logger.js";
 import type { ObservabilityTelemetry } from "../../observability/service.js";
 import {
   DuplicateExternalRefError,
+  TaskNotFoundError,
   type ClarificationQuestionRecord,
   type HumanAnswerInput,
   type TaskRecord,
@@ -42,7 +43,10 @@ import {
   resolveTelegramTaskCandidates,
   type TelegramTaskCandidate,
 } from "./entityResolver.js";
-import type { TelegramNotificationRouter } from "./notificationRouter.js";
+import { sortTaskEvents, type TelegramNotificationRouter } from "./notificationRouter.js";
+import { isImprovementCommand, type SelfImprovement } from "./selfImprovement.js";
+import { isLearningCommand, type AssistantLearning } from "./learning.js";
+import { buildCtoReport } from "./ctoReport.js";
 import { routeTelegramIntent } from "./intentRouter.js";
 import { validateTelegramAttachment } from "./media.js";
 import { canHandleBusinessMessage } from "./profileAutomation.js";
@@ -101,6 +105,8 @@ export interface TelegramAssistantServiceOptions {
   projectSourceProvider?: TelegramAssistantProjectSourceProvider;
   repositories: RepositoryProfile[];
   telegram: Pick<TelegramClient, "sendMessage" | "answerCallbackQuery">;
+  improvement?: SelfImprovement;
+  learning?: AssistantLearning;
   notificationRouter?: Pick<TelegramNotificationRouter, "scanSubscribedTasks">;
   observability?: Pick<
     ObservabilityTelemetry,
@@ -201,6 +207,8 @@ export class TelegramAssistantService {
   private readonly projectSourceProvider?: TelegramAssistantProjectSourceProvider;
   private readonly repositories: RepositoryProfile[];
   private readonly telegram: Pick<TelegramClient, "sendMessage" | "answerCallbackQuery">;
+  private readonly improvement?: SelfImprovement;
+  private readonly learning?: AssistantLearning;
   private readonly notificationRouter?: Pick<
     TelegramNotificationRouter,
     "scanSubscribedTasks"
@@ -220,6 +228,8 @@ export class TelegramAssistantService {
     this.projectSourceProvider = options.projectSourceProvider;
     this.repositories = options.repositories;
     this.telegram = options.telegram;
+    this.improvement = options.improvement;
+    this.learning = options.learning;
     this.notificationRouter = options.notificationRouter;
     this.observability = options.observability;
     this.logger = options.logger;
@@ -481,6 +491,74 @@ export class TelegramAssistantService {
     }
 
     const actor = resolveTelegramActor(this.config, message);
+    if (message.text && isImprovementCommand(message.text)) {
+      if (message.source !== "bot_private" || actor.role !== "admin" ||
+          message.userId === undefined || message.chatId !== message.userId) {
+        await this.sendPlainMessage(message, UNAUTHORIZED_MESSAGE);
+        return undefined;
+      }
+      let reply = "Самопроверка отключена. Укажи TELEGRAM_SELF_IMPROVEMENT_REPOSITORY.";
+      if (this.improvement) {
+        try {
+          reply = await this.improvement.command(message.text, message.userId);
+        } catch {
+          this.logger?.warn("Developer improvement command failed. Check the repository profile and tracker.");
+          reply = "Не удалось выполнить команду. Проверь локальную базовую ветку Developer и состояние трекера.";
+        }
+      }
+      await this.telegram.sendMessage({ chatId: String(message.chatId), text: reply, disableWebPagePreview: true });
+      return undefined;
+    }
+    if (message.text && isLearningCommand(message.text)) {
+      if (message.source !== "bot_private" || actor.role !== "admin" ||
+          message.userId === undefined || message.chatId !== message.userId) {
+        await this.sendPlainMessage(message, UNAUTHORIZED_MESSAGE);
+        return undefined;
+      }
+      let reply = "Память отключена. Для работы с правилами включи MEMORY_ENABLED.";
+      if (this.learning) {
+        try {
+          reply = await this.learning.command(
+            message.text, this.repositories.map((repo) => repo.name), message.userId, message.updateId,
+          );
+        } catch {
+          this.logger?.warn("Unable to update project learning. Check memory validation and write access.");
+          reply = "Память недоступна или занята. Повтори команду позже и проверь memory:validate.";
+        }
+      }
+      await this.telegram.sendMessage({ chatId: String(message.chatId), text: reply, disableWebPagePreview: true });
+      return undefined;
+    }
+    if (message.text?.trim().toLowerCase() === "/cto") {
+      if (message.source !== "bot_private" || actor.role !== "admin" ||
+          String(message.chatId) !== String(message.userId)) {
+        await this.sendPlainMessage(message, UNAUTHORIZED_MESSAGE);
+        return undefined;
+      }
+      if (!this.taskTracker?.getRepositoryTaskSummary) {
+        await this.sendPlainMessage(message, TASK_TRACKER_UNAVAILABLE_MESSAGE);
+        return undefined;
+      }
+      const text = await buildCtoReport({
+        tracker: this.taskTracker,
+        learning: this.learning,
+        repositories: this.repositories.map((repo) => repo.name),
+      }, new Date(), this.config.ctoReport?.timeZone ?? "UTC");
+      await this.telegram.sendMessage({ chatId: String(message.chatId), text, disableWebPagePreview: true });
+      return undefined;
+    }
+    const intent = routeTelegramIntent(message.text, {
+      projectQaEnabled: this.isProjectQaEnabledForMessage(message),
+    });
+    if (intent.name === "subscribe_task" || intent.name === "unsubscribe_task") {
+      if (!actor.allowed) {
+        await this.sendPlainMessage(message, UNAUTHORIZED_MESSAGE);
+        return undefined;
+      }
+      await this.recordMessageRef(message);
+      await this.handleTaskSubscription(message, intent.name);
+      return undefined;
+    }
 
     if (message.source === "bot_private" && message.text !== undefined) {
       const activeExecutableDraftSession =
@@ -489,9 +567,7 @@ export class TelegramAssistantService {
         activeExecutableDraftSession?.status === "collecting" &&
         activeExecutableDraftSession.clarificationQuestion
       ) {
-        const activeIntent = routeTelegramIntent(message.text, {
-          projectQaEnabled: this.isProjectQaEnabledForMessage(message),
-        });
+        const activeIntent = intent;
         if (!actor.allowed) {
           await this.sendMessage({
             chatId: String(message.chatId),
@@ -585,9 +661,6 @@ export class TelegramAssistantService {
       }
     }
 
-    const intent = routeTelegramIntent(message.text, {
-      projectQaEnabled: this.isProjectQaEnabledForMessage(message),
-    });
     const projectQuestionAllowedByProfile =
       intent.name === "project_question" &&
       message.source === "business" &&
@@ -3015,12 +3088,53 @@ export class TelegramAssistantService {
     });
   }
 
+  private async handleTaskSubscription(
+    message: TelegramInboundMessage,
+    action: "subscribe_task" | "unsubscribe_task",
+  ): Promise<void> {
+    if (message.source !== "bot_private") {
+      await this.sendPlainMessage(message, "Управлять подписками можно в личном чате с ботом.");
+      return;
+    }
+    const ids = message.text?.match(/\btask_[a-z0-9_-]+\b/giu) ?? [];
+    const taskId = ids[0];
+    if (!taskId || ids.length !== 1) {
+      const example = action === "subscribe_task" ? "подпиши на" : "отпиши от";
+      await this.sendPlainMessage(message, `Укажи ID одной задачи. Например, «${example} task_123».`);
+      return;
+    }
+    if (action === "unsubscribe_task") {
+      await this.store.removeTaskSubscription(buildTaskSubscriptionId(message.conversationKey, taskId));
+      await this.sendPlainMessage(message, `Уведомления по ${taskId} отключены.`);
+      return;
+    }
+    if (!this.taskTracker) {
+      await this.sendPlainMessage(message, TASK_TRACKER_UNAVAILABLE_MESSAGE);
+      return;
+    }
+    const existing = await this.store.listTaskSubscriptions(message.conversationKey);
+    if (!existing.some((subscription) => subscription.taskId === taskId)) {
+      let task: TaskRecord;
+      try {
+        task = await this.taskTracker.getTask(taskId);
+      } catch (error) {
+        if (!(error instanceof TaskNotFoundError)) throw error;
+        await this.sendPlainMessage(message, TASK_NOT_FOUND_MESSAGE);
+        return;
+      }
+      await this.subscribeConversationToTask(message, task, sortTaskEvents(task.events).at(-1)?.id);
+    }
+    await this.sendPlainMessage(message, `Уведомления по ${taskId} включены. Для отключения напиши «отпиши от ${taskId}».`);
+  }
+
   private async subscribeConversationToTask(
     message: TelegramInboundMessage,
     task: TaskRecord,
+    lastNotifiedEventId?: string,
   ): Promise<void> {
     const now = new Date().toISOString();
     await this.store.upsertTaskSubscription({
+      ...(lastNotifiedEventId ? { lastNotifiedEventId } : {}),
       id: buildTaskSubscriptionId(message.conversationKey, task.id),
       taskId: task.id,
       conversationKey: message.conversationKey,

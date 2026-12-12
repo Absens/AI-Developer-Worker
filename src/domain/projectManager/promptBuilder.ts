@@ -438,6 +438,7 @@ export const buildProjectAnalysisPrompt = (
     "Analyze repository project health from the provided task snapshot.",
     "Guardrails:",
     "- Analyze only the provided snapshot.",
+    "- Task lists are samples. Use statusCounts for totals and do not infer missing tasks from truncated lists.",
     "- Do not modify files.",
     "- Do not create executable tasks directly.",
     "- Do not call external services.",

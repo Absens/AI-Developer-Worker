@@ -63,6 +63,7 @@ import type {
   LeaseHeartbeatInput,
   LinkTaskDependencyInput,
   ListTasksInput,
+  RepositoryTaskSummary,
   MemoryContextRecordInput,
   MemoryContextRef,
   MergeRequestRecord,
@@ -270,6 +271,26 @@ export class InMemoryTaskTrackerClient implements TaskTrackerClient {
     this.autonomyPolicy = normalizeAutonomyPolicyConfig(options.autonomyPolicy);
     this.redactionEnabled = options.redactionEnabled ?? true;
     this.redactMaxChars = options.redactMaxChars ?? 4000;
+  }
+
+  async getRepositoryTaskSummary(repositoryName: string, waitingLimit: number, since?: Date): Promise<RepositoryTaskSummary> {
+    const statusCounts: Record<string, number> = {};
+    const waiting: TaskRecord[] = [];
+    const activity = { created: 0, completed: 0 };
+    for (const task of this.tasks.values()) {
+      if (task.repositoryName !== repositoryName) continue;
+      statusCounts[task.status] = (statusCounts[task.status] ?? 0) + 1;
+      if (task.status === "awaiting_human") waiting.push(task);
+      if (since) {
+        if (Date.parse(task.createdAt) >= since.getTime()) activity.created++;
+        if (task.events.some((event) => event.kind === "task_status_changed" &&
+          event.payload?.to === "done" && Date.parse(event.createdAt) >= since.getTime())) {
+          activity.completed++;
+        }
+      }
+    }
+    waiting.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id));
+    return { statusCounts, ...(since ? { activity } : {}), oldestWaitingIds: waiting.slice(0, waitingLimit).map((task) => task.id) };
   }
 
   async listTasks(input: ListTasksInput = {}): Promise<TaskRecord[]> {
@@ -575,6 +596,10 @@ export class InMemoryTaskTrackerClient implements TaskTrackerClient {
     }
 
     const task = this.requireTask(taskId);
+    const revision = task.revisions.at(-1)?.revisionNumber ?? 0;
+    if (input.expectedRevisionNumber !== undefined && input.expectedRevisionNumber !== revision) {
+      throw new TaskWriteConflictError(taskId, "revision", input.expectedRevisionNumber, revision);
+    }
     const proposal = this.requireProposal(task);
     if (proposal.supervisorStatus === "approved") {
       if (idempotencyKey) {
@@ -644,6 +669,10 @@ export class InMemoryTaskTrackerClient implements TaskTrackerClient {
     }
 
     const task = this.requireTask(taskId);
+    const revision = task.revisions.at(-1)?.revisionNumber ?? 0;
+    if (input.expectedRevisionNumber !== undefined && input.expectedRevisionNumber !== revision) {
+      throw new TaskWriteConflictError(taskId, "revision", input.expectedRevisionNumber, revision);
+    }
     const proposal = this.requireProposal(task);
     if (proposal.supervisorStatus === "rejected") {
       if (idempotencyKey) {

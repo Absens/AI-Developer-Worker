@@ -1,3 +1,4 @@
+import { acquireConnection } from "./connection.js";
 import { latestUnambiguousQuestion } from "../../domain/taskTracker/clarification.js";
 import { randomUUID } from "node:crypto";
 
@@ -62,6 +63,7 @@ import type {
   LeaseHeartbeatInput,
   LinkTaskDependencyInput,
   ListTasksInput,
+  RepositoryTaskSummary,
   MemoryContextRecordInput,
   MemoryContextRef,
   MergeRequestRecord,
@@ -130,8 +132,6 @@ export interface PostgresTaskTrackerOptions {
   redactionEnabled?: boolean;
   redactMaxChars?: number;
 }
-
-type TransactionClient = PostgresQueryable & { release?: () => void };
 
 type TaskRow = QueryResultRow & {
   id: string;
@@ -295,9 +295,6 @@ const eventRegistrationKey = (input: TaskEventInput): string | undefined => {
   const value = input.payload?.registrationKey;
   return typeof value === "string" && value.length > 0 ? value : undefined;
 };
-
-const isPoolLike = (value: PostgresQueryable): value is PostgresPoolLike =>
-  typeof (value as { connect?: unknown }).connect === "function";
 
 const toIso = (value: Date | string): string =>
   value instanceof Date ? value.toISOString() : value;
@@ -482,6 +479,31 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
     this.autonomyPolicy = normalizeAutonomyPolicyConfig(options.autonomyPolicy);
     this.redactionEnabled = options.redactionEnabled ?? true;
     this.redactMaxChars = options.redactMaxChars ?? 4000;
+  }
+
+  async getRepositoryTaskSummary(repositoryName: string, waitingLimit: number, since?: Date): Promise<RepositoryTaskSummary> {
+    const counts = await this.db.query<{ status: string; count: number }>(
+      "SELECT status, count(*)::int AS count FROM tasks WHERE repository_name = $1 GROUP BY status",
+      [repositoryName],
+    );
+    const waiting = await this.db.query<{ id: string }>(
+      `SELECT id FROM tasks WHERE repository_name = $1 AND status = 'awaiting_human'
+       ORDER BY updated_at ASC, id ASC LIMIT $2`,
+      [repositoryName, waitingLimit],
+    );
+    const activity = since ? await this.db.query<{ created: number; completed: number }>(
+      `SELECT
+         (SELECT count(*)::int FROM tasks WHERE repository_name = $1 AND created_at >= $2) AS created,
+         (SELECT count(DISTINCT e.task_id)::int FROM task_events e JOIN tasks t ON t.id = e.task_id
+          WHERE t.repository_name = $1 AND e.created_at >= $2
+            AND e.kind = 'task_status_changed' AND e.payload->>'to' = 'done') AS completed`,
+      [repositoryName, since.toISOString()],
+    ) : undefined;
+    return {
+      ...(activity?.rows[0] ? { activity: activity.rows[0] } : {}),
+      statusCounts: Object.fromEntries(counts.rows.map(({ status, count }) => [status, count])),
+      oldestWaitingIds: waiting.rows.map(({ id }) => id),
+    };
   }
 
   async listTasks(input: ListTasksInput = {}): Promise<TaskRecord[]> {
@@ -750,7 +772,12 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
         }
       }
 
+      await client.query("SELECT status FROM tasks WHERE id = $1 FOR UPDATE", [taskId]);
       const task = await this.getTaskUsing(client, taskId);
+      const revision = task.revisions.at(-1)?.revisionNumber ?? 0;
+      if (input.expectedRevisionNumber !== undefined && input.expectedRevisionNumber !== revision) {
+        throw new TaskWriteConflictError(taskId, "revision", input.expectedRevisionNumber, revision);
+      }
       const proposal = this.requireProposal(task);
       if (proposal.supervisorStatus === "approved") {
         if (input.idempotencyKey) {
@@ -847,7 +874,12 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
         }
       }
 
+      await client.query("SELECT status FROM tasks WHERE id = $1 FOR UPDATE", [taskId]);
       const task = await this.getTaskUsing(client, taskId);
+      const revision = task.revisions.at(-1)?.revisionNumber ?? 0;
+      if (input.expectedRevisionNumber !== undefined && input.expectedRevisionNumber !== revision) {
+        throw new TaskWriteConflictError(taskId, "revision", input.expectedRevisionNumber, revision);
+      }
       const proposal = this.requireProposal(task);
       if (proposal.supervisorStatus === "rejected") {
         if (input.idempotencyKey) {
@@ -2348,9 +2380,7 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
   private async withTransaction<T>(
     callback: (client: PostgresQueryable) => Promise<T>,
   ): Promise<T> {
-    const client: TransactionClient = isPoolLike(this.db)
-      ? await this.db.connect()
-      : this.db;
+    const client = await acquireConnection(this.db);
     try {
       await client.query("BEGIN");
       const result = await callback(client);

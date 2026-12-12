@@ -53,15 +53,32 @@ export class TelegramNotificationRouter {
     const subscriptions = await this.store.listAllTaskSubscriptions();
     const subscriptionsByTaskId = groupSubscriptionsByTaskId(subscriptions);
 
+    const failures: unknown[] = [];
     for (const [taskId, taskSubscriptions] of subscriptionsByTaskId.entries()) {
-      const task = await this.taskTracker.getTask(taskId);
+      let task: TaskRecord;
+      try {
+        task = await this.taskTracker.getTask(taskId);
+      } catch (error) {
+        failures.push(error);
+        continue;
+      }
       const sortedEvents = sortTaskEvents(task.events);
       for (const subscription of taskSubscriptions) {
         const events = eventsAfterSubscriptionWatermark(sortedEvents, subscription);
-        for (const event of events) {
-          await this.sendEventToSubscription(subscription, event, task);
+        try {
+          for (const event of events) {
+            // A live reservation must not be overtaken by a newer event.
+            if (!await this.sendEventToSubscription(subscription, event, task)) {
+              break;
+            }
+          }
+        } catch (error) {
+          failures.push(error);
         }
       }
+    }
+    if (failures.length > 0) {
+      throw failures[0];
     }
   }
 
@@ -69,7 +86,7 @@ export class TelegramNotificationRouter {
     subscription: TelegramTaskSubscription,
     event: TaskEvent,
     task: TaskRecord,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const reservedAt = this.clock().toISOString();
     const staleAfter = addMilliseconds(reservedAt, this.retryStaleMs);
     const deliveryId = buildDeliveryId(subscription.id, event.id, reservedAt);
@@ -81,7 +98,7 @@ export class TelegramNotificationRouter {
       staleAfter,
     });
     if (!delivery) {
-      return;
+      return false;
     }
 
     try {
@@ -130,6 +147,7 @@ export class TelegramNotificationRouter {
         "telegram_notification_delivery_total",
         { outcome: "sent" },
       );
+      return true;
     } catch (error) {
       this.observability?.incrementCounter(
         "telegram_notification_delivery_total",
@@ -270,7 +288,7 @@ const describeClarificationQuestion = (
   return question.question.blockingReason;
 };
 
-const sortTaskEvents = (events: TaskEvent[]): TaskEvent[] =>
+export const sortTaskEvents = (events: TaskEvent[]): TaskEvent[] =>
   [...events].sort((left, right) =>
     left.createdAt.localeCompare(right.createdAt) ||
     left.id.localeCompare(right.id),
