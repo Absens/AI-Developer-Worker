@@ -361,7 +361,7 @@ test('admin configures Telegram and CTO from a phone without redisplaying the cr
   await page.setViewportSize({ width: 390, height: 844 });
   await page.route('**/api/session', route => route.fulfill({ json: session }));
   const state: SettingsViewDto = { revision: 3, connections: [], projects: [], workers: [], allowedOrigins: ['https://gitlab.test'],
-    agents: { telegramEnabled: false, adminIds: '', taskCreationEnabled: false, projectManagerEnabled: false,
+    agents: { independentReviewerEnabled: false, telegramEnabled: false, adminIds: '', taskCreationEnabled: false, projectManagerEnabled: false,
       memoryEnabled: false, selfImprovementRepository: '', ctoEnabled: false, ctoAdminId: '', ctoTime: '09:00',
       ctoTimeZone: 'UTC', ctoUseCodex: false, botCredentialConfigured: false, status: 'ready' } };
   await page.route('**/api/settings**', route => {
@@ -376,13 +376,14 @@ test('admin configures Telegram and CTO from a phone without redisplaying the cr
   const edit = page.getByRole('button', { name: 'Настроить агентов' });
   await edit.click();
   await page.getByLabel('Подключить Telegram').check();
+  await page.getByLabel("Независимое ревью перед публикацией").check();
   await page.getByLabel('Токен бота').fill('12345:' + 'x'.repeat(35));
   await page.getByLabel('ID администраторов через запятую').fill('42');
   await page.getByLabel('Ежедневный отчёт CTO').check();
   await page.getByLabel('ID администратора-получателя').fill('42');
   const sent = page.waitForRequest(request => request.url().endsWith('/settings/agents'));
   await page.getByRole('button', { name: 'Сохранить настройки агентов' }).click();
-  expect((await sent).postDataJSON()).toMatchObject({ expectedRevision: 3, telegramEnabled: true, ctoEnabled: true, ctoAdminId: '42' });
+  expect((await sent).postDataJSON()).toMatchObject({ expectedRevision: 3, independentReviewerEnabled: true, telegramEnabled: true, ctoEnabled: true, ctoAdminId: '42' });
   await edit.click();
   await expect(page.getByLabel('Токен бота')).toHaveValue('');
   await expect(page.getByLabel('Ежедневный отчёт CTO')).toBeChecked();

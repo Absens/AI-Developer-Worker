@@ -37,7 +37,7 @@
         <div class="settings-section-header">
           <div>
             <h2>Агенты и Telegram</h2>
-            <p>Память {{ state.memoryEnabled ? 'включена' : 'выключена' }} · Project Manager {{ state.projectManagerEnabled ? 'включён' : 'выключен' }} · Telegram {{ state.telegramEnabled ? 'включён' : 'выключен' }}</p>
+            <p>Reviewer {{ state.independentReviewerEnabled ? 'включён' : 'выключен' }} · Память {{ state.memoryEnabled ? 'включена' : 'выключена' }} · Project Manager {{ state.projectManagerEnabled ? 'включён' : 'выключен' }} · Telegram {{ state.telegramEnabled ? 'включён' : 'выключен' }}</p>
           </div>
           @if (!agents) {
             <button pButton type="button" label="Настроить агентов" severity="secondary" (click)="editAgents()" [disabled]="busy()"></button>
@@ -53,6 +53,10 @@
             <div class="settings-fields">
               <label><input type="checkbox" name="memory" [(ngModel)]="a.memoryEnabled" /> Сохранять память проектов</label>
               <label><input type="checkbox" name="manager" [(ngModel)]="a.projectManagerEnabled" /> Включить Project Manager</label>
+            </div>
+            <div class="field">
+              <label><input type="checkbox" name="reviewer" [(ngModel)]="a.independentReviewerEnabled" /> Независимое ревью перед публикацией</label>
+              <small>Отдельный сеанс Codex проверит коммит в режиме чтения. Блокирующие замечания или сбой проверки остановят отправку в GitLab. Результат появится в истории задачи.</small>
             </div>
             <label><input type="checkbox" name="telegram" [(ngModel)]="a.telegramEnabled" /> Подключить Telegram</label>
             @if (a.telegramEnabled) {
