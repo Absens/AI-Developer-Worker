@@ -380,6 +380,7 @@ export interface ProjectTaskSignal {
 }
 
 export interface ProjectSignalSnapshot {
+  sampledTasks?: number;
   repositoryName: string;
   generatedAt: string;
   totalTasks: number;

@@ -815,7 +815,13 @@ export interface RecoverAbandonedTaskInput {
   reason: string;
 }
 
+export interface RepositoryTaskSummary {
+  statusCounts: Record<string, number>;
+  oldestWaitingIds: string[];
+}
+
 export interface TaskTrackerClient {
+  getRepositoryTaskSummary?(repositoryName: string, waitingLimit: number): Promise<RepositoryTaskSummary>;
   recoverAbandonedTask(taskId: string, input: RecoverAbandonedTaskInput): Promise<TaskRecord>;
   listTasks(input?: ListTasksInput): Promise<TaskRecord[]>;
   listActiveLeases(): Promise<TaskLeaseRecord[]>;

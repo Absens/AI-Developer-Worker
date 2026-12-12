@@ -63,6 +63,7 @@ import type {
   LeaseHeartbeatInput,
   LinkTaskDependencyInput,
   ListTasksInput,
+  RepositoryTaskSummary,
   MemoryContextRecordInput,
   MemoryContextRef,
   MergeRequestRecord,
@@ -270,6 +271,18 @@ export class InMemoryTaskTrackerClient implements TaskTrackerClient {
     this.autonomyPolicy = normalizeAutonomyPolicyConfig(options.autonomyPolicy);
     this.redactionEnabled = options.redactionEnabled ?? true;
     this.redactMaxChars = options.redactMaxChars ?? 4000;
+  }
+
+  async getRepositoryTaskSummary(repositoryName: string, waitingLimit: number): Promise<RepositoryTaskSummary> {
+    const statusCounts: Record<string, number> = {};
+    const waiting: TaskRecord[] = [];
+    for (const task of this.tasks.values()) {
+      if (task.repositoryName !== repositoryName) continue;
+      statusCounts[task.status] = (statusCounts[task.status] ?? 0) + 1;
+      if (task.status === "awaiting_human") waiting.push(task);
+    }
+    waiting.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id));
+    return { statusCounts, oldestWaitingIds: waiting.slice(0, waitingLimit).map((task) => task.id) };
   }
 
   async listTasks(input: ListTasksInput = {}): Promise<TaskRecord[]> {

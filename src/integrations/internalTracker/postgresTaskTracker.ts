@@ -62,6 +62,7 @@ import type {
   LeaseHeartbeatInput,
   LinkTaskDependencyInput,
   ListTasksInput,
+  RepositoryTaskSummary,
   MemoryContextRecordInput,
   MemoryContextRef,
   MergeRequestRecord,
@@ -482,6 +483,22 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
     this.autonomyPolicy = normalizeAutonomyPolicyConfig(options.autonomyPolicy);
     this.redactionEnabled = options.redactionEnabled ?? true;
     this.redactMaxChars = options.redactMaxChars ?? 4000;
+  }
+
+  async getRepositoryTaskSummary(repositoryName: string, waitingLimit: number): Promise<RepositoryTaskSummary> {
+    const counts = await this.db.query<{ status: string; count: number }>(
+      "SELECT status, count(*)::int AS count FROM tasks WHERE repository_name = $1 GROUP BY status",
+      [repositoryName],
+    );
+    const waiting = await this.db.query<{ id: string }>(
+      `SELECT id FROM tasks WHERE repository_name = $1 AND status = 'awaiting_human'
+       ORDER BY updated_at ASC, id ASC LIMIT $2`,
+      [repositoryName, waitingLimit],
+    );
+    return {
+      statusCounts: Object.fromEntries(counts.rows.map(({ status, count }) => [status, count])),
+      oldestWaitingIds: waiting.rows.map(({ id }) => id),
+    };
   }
 
   async listTasks(input: ListTasksInput = {}): Promise<TaskRecord[]> {
