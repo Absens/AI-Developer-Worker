@@ -13,6 +13,7 @@ import {
   ProjectManagerOrchestrator,
   type ProjectManagerStore,
 } from "./domain/projectManager/index.js";
+import { SelfImprovement } from "./domain/telegramAssistant/selfImprovement.js";
 import { AssistantLearning } from "./domain/telegramAssistant/learning.js";
 import { CtoReportScheduler } from "./domain/telegramAssistant/ctoReport.js";
 import { buildRepositoryContext } from "./domain/repositoryContext.js";
@@ -575,6 +576,13 @@ const createTelegramAssistantController = (
   if (config.ctoReport && !internalTaskTracker) {
     throw new Error("TELEGRAM_CTO_ENABLED requires TASK_TRACKER_PROVIDER=internal.");
   }
+  const selfRepository = fleetConfig.repositories.find((repo) => repo.name === config.selfImprovementRepository);
+  if (config.selfImprovementRepository && (!internalTaskTracker || !selfRepository)) {
+    throw new Error("TELEGRAM_SELF_IMPROVEMENT_REPOSITORY requires an existing profile and TASK_TRACKER_PROVIDER=internal.");
+  }
+  const improvement = selfRepository && internalTaskTracker && !fleetConfig.preflightOnly
+    ? new SelfImprovement(internalTaskTracker, selfRepository)
+    : undefined;
   const webhook = config.mode === "webhook" ? config.webhook : undefined;
   if (fleetConfig.preflightOnly && config.mode === "webhook" && !webhook) {
     return noopTelegramAssistantController;
@@ -643,10 +651,12 @@ const createTelegramAssistantController = (
         store,
         codex: assistantCodex,
         learning,
+        improvement,
         onError: () => logger.warn("Daily CTO report failed. Will retry on next check."),
       })
     : undefined;
   const service = new TelegramAssistantService({
+    improvement,
     learning,
     store,
     config,

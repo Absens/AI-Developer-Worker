@@ -290,6 +290,7 @@ export interface CtoReportConfig {
 }
 
 export interface TelegramAssistantConfig {
+  selfImprovementRepository?: string;
   ctoReport?: CtoReportConfig;
   enabled: boolean;
   botToken?: string;

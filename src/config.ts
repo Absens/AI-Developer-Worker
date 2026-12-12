@@ -1565,6 +1565,14 @@ const parseTelegramAssistantConfig = (
     },
   };
 
+  const selfRepository = env.TELEGRAM_SELF_IMPROVEMENT_REPOSITORY?.trim();
+  if (selfRepository) {
+    if (!config.enabled || !config.adminUserIds.some((id) => /^[1-9]\d*$/.test(id))) {
+      throw new ConfigurationError("TELEGRAM_SELF_IMPROVEMENT_REPOSITORY requires Telegram Assistant and TELEGRAM_ADMIN_USER_IDS.");
+    }
+    config.selfImprovementRepository = selfRepository;
+  }
+
   if (parseBooleanFlag(env.TELEGRAM_CTO_ENABLED, "TELEGRAM_CTO_ENABLED", false)) {
     const adminId = env.TELEGRAM_CTO_ADMIN_ID?.trim() ?? "";
     const time = env.TELEGRAM_CTO_TIME?.trim() ?? "09:00";

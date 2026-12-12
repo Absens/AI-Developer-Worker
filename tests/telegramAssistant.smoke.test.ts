@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseMemoryConfig } from "../src/config.js";
 import { FileMemoryStore } from "../src/domain/memoryStore.js";
+import { SelfImprovement } from "../src/domain/telegramAssistant/selfImprovement.js";
 import { AssistantLearning } from "../src/domain/telegramAssistant/learning.js";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -316,6 +317,38 @@ const businessMessageUpdate = (): TelegramUpdate => ({
 });
 
 describe("Telegram assistant smoke", () => {
+  it("only lets the private administrator propose and approve Developer improvements", async () => {
+    const tracker = new InMemoryTaskTrackerClient();
+    const server = new MockTelegramApiServer([]);
+    servers.push(server);
+    await server.start();
+    const profile = repositoryFixture();
+    const improvement = new SelfImprovement(tracker, profile, async () => ({
+      commit: "a".repeat(40),
+      files: new Map([["tests/demo.test.ts", "it.skip('demo', () => {});"]]),
+    }));
+    const service = new TelegramAssistantService({
+      config: baseTelegramAssistantConfig(), store: new InMemoryTelegramAssistantStore(),
+      repositories: [profile], improvement, taskTracker: tracker,
+      telegram: new TelegramClient({ botToken: "TOKEN", apiBaseUrl: server.baseUrl(), fetch }),
+    });
+    const send = async (updateId: number, text: string, userId = 42, chatId = userId) =>
+      service.handleUpdate(messageUpdate({ updateId, messageId: updateId, chatId, userId, text }));
+    await send(1, "/improve", 10);
+    expect(await tracker.listTasks()).toEqual([]);
+    await send(2, "/improve");
+    const approval = String(server.sentMessages.at(-1)?.body.text).split("\n")
+      .find((line) => line.startsWith("/improve_approve "));
+    expect(approval).toBeDefined();
+    await send(3, approval!, 10);
+    await send(4, approval!, 42, 43);
+    expect((await tracker.listTasks())[0]?.status).toBe("triage");
+    await send(5, approval!);
+    expect((await tracker.listTasks())[0]).toMatchObject({
+      status: "ready", proposal: { approvedBy: { id: "telegram:42" } },
+    });
+  });
+
   it("accepts a memory decision only from a private administrator and only after approval", async () => {
     const dir = await mkdtemp(join(tmpdir(), "telegram-memory-"));
     try {

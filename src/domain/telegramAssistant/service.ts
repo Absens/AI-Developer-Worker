@@ -44,6 +44,7 @@ import {
   type TelegramTaskCandidate,
 } from "./entityResolver.js";
 import { sortTaskEvents, type TelegramNotificationRouter } from "./notificationRouter.js";
+import { isImprovementCommand, type SelfImprovement } from "./selfImprovement.js";
 import { isLearningCommand, type AssistantLearning } from "./learning.js";
 import { buildCtoReport } from "./ctoReport.js";
 import { routeTelegramIntent } from "./intentRouter.js";
@@ -104,6 +105,7 @@ export interface TelegramAssistantServiceOptions {
   projectSourceProvider?: TelegramAssistantProjectSourceProvider;
   repositories: RepositoryProfile[];
   telegram: Pick<TelegramClient, "sendMessage" | "answerCallbackQuery">;
+  improvement?: SelfImprovement;
   learning?: AssistantLearning;
   notificationRouter?: Pick<TelegramNotificationRouter, "scanSubscribedTasks">;
   observability?: Pick<
@@ -205,6 +207,7 @@ export class TelegramAssistantService {
   private readonly projectSourceProvider?: TelegramAssistantProjectSourceProvider;
   private readonly repositories: RepositoryProfile[];
   private readonly telegram: Pick<TelegramClient, "sendMessage" | "answerCallbackQuery">;
+  private readonly improvement?: SelfImprovement;
   private readonly learning?: AssistantLearning;
   private readonly notificationRouter?: Pick<
     TelegramNotificationRouter,
@@ -225,6 +228,7 @@ export class TelegramAssistantService {
     this.projectSourceProvider = options.projectSourceProvider;
     this.repositories = options.repositories;
     this.telegram = options.telegram;
+    this.improvement = options.improvement;
     this.learning = options.learning;
     this.notificationRouter = options.notificationRouter;
     this.observability = options.observability;
@@ -487,6 +491,24 @@ export class TelegramAssistantService {
     }
 
     const actor = resolveTelegramActor(this.config, message);
+    if (message.text && isImprovementCommand(message.text)) {
+      if (message.source !== "bot_private" || actor.role !== "admin" ||
+          message.userId === undefined || message.chatId !== message.userId) {
+        await this.sendPlainMessage(message, UNAUTHORIZED_MESSAGE);
+        return undefined;
+      }
+      let reply = "Самопроверка отключена. Укажи TELEGRAM_SELF_IMPROVEMENT_REPOSITORY.";
+      if (this.improvement) {
+        try {
+          reply = await this.improvement.command(message.text, message.userId);
+        } catch {
+          this.logger?.warn("Developer improvement command failed. Check the repository profile and tracker.");
+          reply = "Не удалось выполнить команду. Проверь локальную базовую ветку Developer и состояние трекера.";
+        }
+      }
+      await this.telegram.sendMessage({ chatId: String(message.chatId), text: reply, disableWebPagePreview: true });
+      return undefined;
+    }
     if (message.text && isLearningCommand(message.text)) {
       if (message.source !== "bot_private" || actor.role !== "admin" ||
           message.userId === undefined || message.chatId !== message.userId) {

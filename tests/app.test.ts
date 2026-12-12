@@ -569,6 +569,21 @@ describe("application wiring", () => {
     ]);
   });
 
+  it("requires a configured self-improvement repository and administrator", () => {
+    const env = {
+      WORKER_CONFIG_FILE: createTelegramWebhookConfigFile(),
+      NODE_ENV: "test",
+      GITLAB_URL: "https://gitlab.example.com/",
+      GITLAB_TOKEN: "gitlab-token",
+      TELEGRAM_SELF_IMPROVEMENT_REPOSITORY: "developer",
+    };
+    expect(() => buildApplication(env)).toThrow(/TELEGRAM_ADMIN_USER_IDS/);
+    const enabled = { ...env, TELEGRAM_ADMIN_USER_IDS: "42" };
+    expect(() => buildApplication({ ...enabled, TELEGRAM_SELF_IMPROVEMENT_REPOSITORY: "unknown" }))
+      .toThrow(/existing profile/);
+    expect(buildApplication(enabled).config.telegramAssistant?.selfImprovementRepository).toBe("developer");
+  });
+
   it("sends a due CTO report on webhook startup only to the selected administrator", async () => {
     const reports: unknown[] = [];
     vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit) => {
