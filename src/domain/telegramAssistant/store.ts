@@ -1026,7 +1026,7 @@ export class InMemoryTelegramAssistantStore implements TelegramAssistantStore {
       updatedAt: now,
     };
     this.activeTaskQuestionPrompts.set(existing.id, clone(answered));
-    return clone(existing);
+    return clone(answered);
   }
 
   public async upsertTaskSubscription(

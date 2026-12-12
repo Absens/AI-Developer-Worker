@@ -1442,7 +1442,8 @@ describePostgres("PostgresTelegramAssistantStore with real PostgreSQL", () => {
       }),
     ).resolves.toEqual(expect.objectContaining({
       id: "prompt-1",
-      status: "open",
+      status: "answered",
+      updatedAt: laterTime,
     }));
     await expect(
       store.completeExecutableTaskDraftSession("draft-session-1", {

@@ -266,7 +266,8 @@ describe("InMemoryTelegramAssistantStore", () => {
 
     expect(consumed).toEqual(expect.objectContaining({
       id: "prompt-1",
-      status: "open",
+      status: "answered",
+      updatedAt: laterTime,
     }));
     await expect(
       store.getActiveTaskQuestionPrompt(conversationKey),
