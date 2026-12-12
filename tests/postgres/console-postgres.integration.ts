@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { SelfImprovement } from "../../src/domain/telegramAssistant/selfImprovement.js";
 import { TaskWriteConflictError } from "../../src/domain/taskTracker/errors.js";
 import type { ProposeTaskInput, TaskRevisionInput } from "../../src/domain/taskTracker/types.js";
 import { createPostgresFixture, human, taskInput, type PostgresFixture } from "./fixture.js";
@@ -105,6 +106,37 @@ describe("real PostgreSQL console search and write conflicts", () => {
     await expect(tracker.listTasks({
       search: { text: "REPO-BY-LABEL", repositoryNames: [] },
     })).resolves.toMatchObject([{ id: byRepository.id }]);
+  });
+
+  it("persists one Developer proposal across workers and gates claims on approval", async () => {
+    const f = await start();
+    const a = f.newWorker("scanner");
+    const b = f.newWorker("worker");
+    const scanner = (worker: TestWorker) => new SelfImprovement(worker.tracker, {
+      name: "repo-a", baseBranch: "main", repoPath: ".", queues: ["DEV"], tags: ["ai_dev"],
+    }, async () => ({ commit: "a".repeat(40), files: new Map([["tests/example.ts", "it.only('test')"]]) }));
+    const preview = await scanner(a).scan();
+    expect(await scanner(b).scan()).toEqual(preview);
+    expect(await b.claim()).toBeNull();
+    const [task] = await b.tracker.listTasks();
+    expect(preview).toContain("/improve_approve " + task!.id);
+    await scanner(b).command("/improve_approve " + task!.id, 42);
+    expect((await b.claim())?.task.id).toBe(task!.id);
+  });
+
+  it("serializes concurrent approval and rejection of the same proposal", async () => {
+    const f = await start();
+    const a = f.newWorker("approve");
+    const b = f.newWorker("reject");
+    const task = await a.tracker.proposeTask(proposalInput("Fix report formatting", 77));
+    const input = { actor: human, expectedRevisionNumber: 1, reason: "review" };
+    const results = await raceOnLockedTask(f, task.id, [
+      { worker: a, write: () => a.tracker.approveProposal(task.id, input) },
+      { worker: b, write: () => b.tracker.rejectProposal(task.id, input) },
+    ]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    const saved = await a.tracker.getTask(task.id);
+    expect(saved.status).toBe(saved.proposal?.supervisorStatus === "approved" ? "ready" : "cancelled");
   });
 
   it("finds pending and approved proposals before the page limit", async () => {

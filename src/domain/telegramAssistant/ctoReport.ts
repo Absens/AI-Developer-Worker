@@ -7,6 +7,7 @@ import type { TelegramAssistantStore } from "./store.js";
 import type { AssistantLearning } from "./learning.js";
 
 interface ReportSources {
+  improvement?: { scan(): Promise<string> };
   learning?: Pick<AssistantLearning, "dailySuggestion">;
   tracker: TaskTrackerClient;
   repositories: readonly string[];
@@ -77,7 +78,16 @@ export const buildCtoReport = async (
       suggestion = "Проверка памяти недоступна. Проверь memory:validate.";
     }
   }
-  const budget = suggestion ? 3250 - suggestion.length - 40 : 3250;
+  let improvement: string | undefined;
+  if (sources.improvement) {
+    try {
+      improvement = await sources.improvement.scan();
+      if (improvement.length > 1100) improvement = "Предложение Developer доступно по /improve";
+    } catch {
+      improvement = "Самопроверка Developer недоступна. Проверь профиль и повтори /improve.";
+    }
+  }
+  const budget = 3200 - (suggestion?.length ?? 0) - (improvement?.length ?? 0);
   for (const [index, project] of projects.entries()) {
     if (parts.join("\n\n").length + project.line.length > budget) {
       parts.push("В общих числах учтено ещё проектов — " + (projects.length - index));
@@ -100,6 +110,7 @@ export const buildCtoReport = async (
   }
   // Keep the approval commands out of the model input.
   if (suggestion) parts.push(suggestion);
+  if (improvement) parts.push(improvement);
   return parts.join("\n\n");
 };
 
