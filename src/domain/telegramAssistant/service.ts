@@ -44,6 +44,7 @@ import {
   type TelegramTaskCandidate,
 } from "./entityResolver.js";
 import { sortTaskEvents, type TelegramNotificationRouter } from "./notificationRouter.js";
+import { isLearningCommand, type AssistantLearning } from "./learning.js";
 import { buildCtoReport } from "./ctoReport.js";
 import { routeTelegramIntent } from "./intentRouter.js";
 import { validateTelegramAttachment } from "./media.js";
@@ -103,6 +104,7 @@ export interface TelegramAssistantServiceOptions {
   projectSourceProvider?: TelegramAssistantProjectSourceProvider;
   repositories: RepositoryProfile[];
   telegram: Pick<TelegramClient, "sendMessage" | "answerCallbackQuery">;
+  learning?: AssistantLearning;
   notificationRouter?: Pick<TelegramNotificationRouter, "scanSubscribedTasks">;
   observability?: Pick<
     ObservabilityTelemetry,
@@ -203,6 +205,7 @@ export class TelegramAssistantService {
   private readonly projectSourceProvider?: TelegramAssistantProjectSourceProvider;
   private readonly repositories: RepositoryProfile[];
   private readonly telegram: Pick<TelegramClient, "sendMessage" | "answerCallbackQuery">;
+  private readonly learning?: AssistantLearning;
   private readonly notificationRouter?: Pick<
     TelegramNotificationRouter,
     "scanSubscribedTasks"
@@ -222,6 +225,7 @@ export class TelegramAssistantService {
     this.projectSourceProvider = options.projectSourceProvider;
     this.repositories = options.repositories;
     this.telegram = options.telegram;
+    this.learning = options.learning;
     this.notificationRouter = options.notificationRouter;
     this.observability = options.observability;
     this.logger = options.logger;
@@ -483,6 +487,26 @@ export class TelegramAssistantService {
     }
 
     const actor = resolveTelegramActor(this.config, message);
+    if (message.text && isLearningCommand(message.text)) {
+      if (message.source !== "bot_private" || actor.role !== "admin" ||
+          message.userId === undefined || message.chatId !== message.userId) {
+        await this.sendPlainMessage(message, UNAUTHORIZED_MESSAGE);
+        return undefined;
+      }
+      let reply = "Память отключена. Для работы с правилами включи MEMORY_ENABLED.";
+      if (this.learning) {
+        try {
+          reply = await this.learning.command(
+            message.text, this.repositories.map((repo) => repo.name), message.userId, message.updateId,
+          );
+        } catch {
+          this.logger?.warn("Unable to update project learning. Check memory validation and write access.");
+          reply = "Память недоступна или занята. Повтори команду позже и проверь memory:validate.";
+        }
+      }
+      await this.telegram.sendMessage({ chatId: String(message.chatId), text: reply, disableWebPagePreview: true });
+      return undefined;
+    }
     if (message.text?.trim().toLowerCase() === "/cto") {
       if (message.source !== "bot_private" || actor.role !== "admin" ||
           String(message.chatId) !== String(message.userId)) {
@@ -495,6 +519,7 @@ export class TelegramAssistantService {
       }
       const text = await buildCtoReport({
         tracker: this.taskTracker,
+        learning: this.learning,
         repositories: this.repositories.map((repo) => repo.name),
       }, new Date(), this.config.ctoReport?.timeZone ?? "UTC");
       await this.telegram.sendMessage({ chatId: String(message.chatId), text, disableWebPagePreview: true });

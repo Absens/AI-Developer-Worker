@@ -1,3 +1,9 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseMemoryConfig } from "../src/config.js";
+import { FileMemoryStore } from "../src/domain/memoryStore.js";
+import { AssistantLearning } from "../src/domain/telegramAssistant/learning.js";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -310,6 +316,34 @@ const businessMessageUpdate = (): TelegramUpdate => ({
 });
 
 describe("Telegram assistant smoke", () => {
+  it("accepts a memory decision only from a private administrator and only after approval", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "telegram-memory-"));
+    try {
+      const memory = new FileMemoryStore(parseMemoryConfig({ MEMORY_ENABLED: "true", MEMORY_DIR: dir }));
+      const server = new MockTelegramApiServer([]);
+      servers.push(server);
+      await server.start();
+      const service = new TelegramAssistantService({
+        config: baseTelegramAssistantConfig(), store: new InMemoryTelegramAssistantStore(),
+        repositories: [repositoryFixture()], learning: new AssistantLearning(memory),
+        telegram: new TelegramClient({ botToken: "TOKEN", apiBaseUrl: server.baseUrl(), fetch }),
+      });
+      const send = async (updateId: number, text: string, userId = 42, chatId = userId) =>
+        service.handleUpdate(messageUpdate({ updateId, messageId: updateId, chatId, userId, text }));
+      await send(1, "/remember developer Проверяй адаптивность.");
+      const preview = String(server.sentMessages.at(-1)?.body.text);
+      const approve = preview.split("\n").find((line) => line.startsWith("/approve_rule "));
+      expect(approve).toBeDefined();
+      await send(2, approve!, 10);
+      await send(3, approve!, 42, 43);
+      expect(await memory.loadPromptRules("developer")).toHaveLength(0);
+      await send(4, approve!);
+      expect(await memory.loadPromptRules("developer")).toMatchObject([{ instruction: "Проверяй адаптивность." }]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("processes polling, task creation, notifications, retries, and business guardrails", async () => {
     const store = new InMemoryTelegramAssistantStore();
     const taskTracker = new InMemoryTaskTrackerClient();

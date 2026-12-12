@@ -13,6 +13,7 @@ import {
   ProjectManagerOrchestrator,
   type ProjectManagerStore,
 } from "./domain/projectManager/index.js";
+import { AssistantLearning } from "./domain/telegramAssistant/learning.js";
 import { CtoReportScheduler } from "./domain/telegramAssistant/ctoReport.js";
 import { buildRepositoryContext } from "./domain/repositoryContext.js";
 import {
@@ -632,6 +633,7 @@ const createTelegramAssistantController = (
         ...(observability ? { observability } : {}),
       })
     : undefined;
+  const learning = memoryStore ? new AssistantLearning(memoryStore) : undefined;
   const cto = config.ctoReport && internalTaskTracker && !fleetConfig.preflightOnly
     ? new CtoReportScheduler({
         config: config.ctoReport,
@@ -640,10 +642,12 @@ const createTelegramAssistantController = (
         telegram: telegramClient,
         store,
         codex: assistantCodex,
+        learning,
         onError: () => logger.warn("Daily CTO report failed. Will retry on next check."),
       })
     : undefined;
   const service = new TelegramAssistantService({
+    learning,
     store,
     config,
     taskTracker: internalTaskTracker,
