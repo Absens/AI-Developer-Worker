@@ -253,6 +253,21 @@
                     <label class="field"><span>Проверка визуальных изменений</span><input pInputText name="visualRegressionCommand" maxlength="4000" [(ngModel)]="project.visualRegressionCommand" /></label>
                   </div>
                   <fieldset class="settings-disclosure__body">
+                    <legend>Visual QA</legend>
+                    <p class="muted">Укажите каталог с index.html после сборки. Chromium откроет страницу на компьютере и телефоне, а Codex проверит оба снимка. Внешние запросы заблокированы.</p>
+                    <div class="settings-fields">
+                      <label class="field"><span>Каталог сборки</span>
+                        <input pInputText name="visualQaDir" maxlength="256" placeholder="dist/browser" [(ngModel)]="project.visualQaDir" />
+                        <small>Оставьте пустым, чтобы отключить проверку.</small>
+                      </label>
+                      @if (project.visualQaDir?.trim()) {
+                        <label class="field"><span>Путь страницы</span>
+                          <input pInputText name="visualQaPath" maxlength="256" placeholder="/" [(ngModel)]="project.visualQaPath" />
+                        </label>
+                      }
+                    </div>
+                  </fieldset>
+                  <fieldset class="settings-disclosure__body">
                     <legend>Покрытие тестами</legend>
                     <label class="field">
                       <span>Команда проверки покрытия</span>
