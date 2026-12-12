@@ -540,6 +540,23 @@ describe("Telegram assistant smoke", () => {
     expect(await store.getOffset("default")).toBe(108);
     expect(notificationsAfterFirstScan).toHaveLength(1);
     expect(notificationsAfterSecondScan).toHaveLength(1);
+    await service.handleUpdate(messageUpdate({
+      updateId: 201, messageId: 301, text: "подпиши на task_existing",
+    }));
+    await taskTracker.appendEvent("task_existing", {
+      kind: "status_changed", source: "worker_agent", message: "Manual subscription event.",
+    });
+    await notificationRouter.scanSubscribedTasks();
+    await service.handleUpdate(messageUpdate({
+      updateId: 202, messageId: 302, text: "отпиши от task_existing",
+    }));
+    await taskTracker.appendEvent("task_existing", {
+      kind: "status_changed", source: "worker_agent", message: "After unsubscribe.",
+    });
+    await notificationRouter.scanSubscribedTasks();
+    const texts = telegramServer.sentMessages.map((entry) => String(entry.body.text));
+    expect(texts.filter((text) => text.includes("Manual subscription event."))).toHaveLength(1);
+    expect(texts.some((text) => text.includes("After unsubscribe."))).toBe(false);
     expect(telegramServer.sentMessages).toEqual(expect.not.arrayContaining([
       expect.objectContaining({
         body: expect.objectContaining({ business_connection_id: "bc_smoke" }),

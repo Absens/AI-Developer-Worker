@@ -17,6 +17,12 @@ export const routeTelegramIntent = (
       safetyLevel: "read_only",
     });
   }
+  if (/^(?:отпиши|отписаться|отмени подписку)(?:\s|$)/u.test(normalizedText)) {
+    return buildIntent("unsubscribe_task", rawText, {
+      confidence: 1,
+      safetyLevel: "read_only",
+    });
+  }
   if (/(?:создай задачу|надо сделать|починить|добавить|сделать чтобы|заведи задачу)/u.test(normalizedText)) {
     return buildIntent("create_task_draft", rawText, {
       confidence: 1,
@@ -31,7 +37,7 @@ export const routeTelegramIntent = (
       safetyLevel: "confirm_write",
     });
   }
-  if (/(?:напиши когда|сообщи когда|уведомь|подпиши)/u.test(normalizedText)) {
+  if (/^(?:напиши когда|сообщи когда|уведомь|подпиши)(?:\s|$)/u.test(normalizedText)) {
     return buildIntent("subscribe_task", rawText, {
       confidence: 1,
       safetyLevel: "read_only",

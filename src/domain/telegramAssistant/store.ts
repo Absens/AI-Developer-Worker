@@ -267,6 +267,7 @@ export interface TelegramAssistantStore {
   upsertTaskSubscription(
     subscription: TelegramTaskSubscription,
   ): Promise<TelegramTaskSubscription>;
+  removeTaskSubscription(id: string): Promise<void>;
   listTaskSubscriptions(conversationKey: string): Promise<TelegramTaskSubscription[]>;
   listTaskSubscriptionsForTask(taskId: string): Promise<TelegramTaskSubscription[]>;
   listAllTaskSubscriptions(): Promise<TelegramTaskSubscription[]>;
@@ -1033,6 +1034,10 @@ export class InMemoryTelegramAssistantStore implements TelegramAssistantStore {
   ): Promise<TelegramTaskSubscription> {
     this.taskSubscriptions.set(subscription.id, clone(subscription));
     return clone(subscription);
+  }
+
+  public async removeTaskSubscription(id: string): Promise<void> {
+    this.taskSubscriptions.delete(id);
   }
 
   public async listTaskSubscriptions(

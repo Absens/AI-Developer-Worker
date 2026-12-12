@@ -139,6 +139,31 @@ describe("TelegramNotificationRouter", () => {
     ]);
   });
 
+  it("keeps a failed event ahead of newer ones while other chats continue", async () => {
+    const store = new InMemoryTelegramAssistantStore();
+    for (const chatId of [1, 2]) {
+      await store.upsertTaskSubscription({
+        id: String(chatId), taskId: "TASK-1", chatId, conversationKey: "bot_private:" + chatId,
+        createdAt: baseTime, updatedAt: baseTime,
+      });
+    }
+    const task = taskFixture({ events: [taskEvent(), taskEvent({ id: "event-2", createdAt: laterTime })] });
+    let now = new Date(latestTime);
+    const sendMessage = vi.fn().mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(telegramMessage(1, 2));
+    const router = new TelegramNotificationRouter({
+      store, taskTracker: { getTask: async () => task }, telegram: { sendMessage }, clock: () => now,
+    });
+    await expect(router.scanSubscribedTasks()).rejects.toThrow("offline");
+    expect(sendMessage.mock.calls.map(([input]) => input.chatId)).toEqual(["1", "2", "2"]);
+    await router.scanSubscribedTasks();
+    expect(sendMessage).toHaveBeenCalledTimes(3);
+    now = new Date(now.getTime() + 300_000);
+    await router.scanSubscribedTasks();
+    expect(sendMessage).toHaveBeenCalledTimes(5);
+    expect((await store.listTaskSubscriptions("bot_private:1"))[0]?.lastNotifiedEventId).toBe("event-2");
+  });
+
   it("retries notification delivery when sendMessage fails before marking sent", async () => {
     let now = new Date(baseTime);
     const store = new InMemoryTelegramAssistantStore({

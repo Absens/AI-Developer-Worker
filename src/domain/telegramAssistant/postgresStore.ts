@@ -1719,6 +1719,10 @@ export class PostgresTelegramAssistantStore implements TelegramAssistantStore {
     return mapTaskSubscriptionRow(result.rows[0]!);
   }
 
+  public async removeTaskSubscription(id: string): Promise<void> {
+    await this.db.query("DELETE FROM telegram_assistant_subscriptions WHERE id = $1", [id]);
+  }
+
   public async listTaskSubscriptions(
     conversationKey: string,
   ): Promise<TelegramTaskSubscription[]> {
