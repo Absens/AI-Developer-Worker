@@ -216,6 +216,7 @@ test('round-trips optional project checks and clears dependent settings', async 
   await field('sastCommand').fill('npm run static-check');
   await field('visualQaDir').fill('dist/browser');
   await field('visualQaPath').fill('/catalog');
+  await field('teamModeEnabled').check();
   await field('qaScenariosEnabled').check();
   await field('visualRegressionCommand').fill('npm run visual-check');
   await field('coverageCommand').fill('npm run coverage');
@@ -238,7 +239,7 @@ test('round-trips optional project checks and clears dependent settings', async 
       ...definition,
       securityScanCommand: 'npm run security-check',
       sastCommand: 'npm run static-check',
-      visualRegressionCommand: 'npm run visual-check', visualQaDir: 'dist/browser', visualQaPath: '/catalog', qaScenariosEnabled: true,
+      visualRegressionCommand: 'npm run visual-check', visualQaDir: 'dist/browser', visualQaPath: '/catalog', qaScenariosEnabled: true, teamModeEnabled: true,
       coverageCommand: 'npm run coverage',
       coverageReportFile: 'coverage/coverage-summary.json',
       minCoveragePercent: 92.5,
@@ -254,6 +255,7 @@ test('round-trips optional project checks and clears dependent settings', async 
   await expect(field('minCoveragePercent')).toHaveValue('92.5');
   await expect(field('maxReviewFixAttempts')).toHaveValue('0');
   await expect(field('visualQaPath')).toHaveValue('/catalog');
+  await expect(field('teamModeEnabled')).toBeChecked();
   await expect(field('qaScenariosEnabled')).toBeChecked();
   await field('visualQaDir').fill('');
   await field('coverageCommand').fill('');
@@ -262,6 +264,7 @@ test('round-trips optional project checks and clears dependent settings', async 
   await save.click();
   await expect(editor).toHaveCount(0);
   expect(updates[1].definition).not.toHaveProperty('visualQaPath');
+  expect(updates[1].definition).toHaveProperty('teamModeEnabled', true);
   expect(updates[1].definition).not.toHaveProperty('visualQaDir');
   expect(updates[1].definition).not.toHaveProperty('qaScenariosEnabled');
   expect(updates[1].expectedRevision).toBe(4);
