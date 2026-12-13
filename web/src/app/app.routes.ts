@@ -1,3 +1,4 @@
+import { CommandCenterComponent } from './pages/command-center.component';
 import { SettingsPageComponent } from './pages/settings-page.component';
 import { Routes } from '@angular/router';
 
@@ -14,6 +15,7 @@ export const routes: Routes = [
   { path: '', component: QueuePageComponent, title: 'Очередь задач' },
   { path: 'new', component: CreateTaskPageComponent, title: 'Новая задача' },
   { path: 'proposals', component: ProposalsPageComponent, title: 'Предложения' },
+  { path: 'command-center', component: CommandCenterComponent, title: 'Центр управления' },
   { path: 'operations', component: OperationsPageComponent, title: 'Операции' },
   { path: 'goals', component: GoalsPageComponent, title: 'Цели проекта' },
   { path: 'goals/:goalId', component: GoalDetailPageComponent, title: 'Цель проекта' },
