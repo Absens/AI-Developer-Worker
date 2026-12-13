@@ -1,3 +1,4 @@
+import { executionPolicy, withAgentBudget, withAgentStage } from "./agentBudget.js";
 import { engineeringMemory, type EngineeringMemory } from "./engineeringMemory.js";
 import { runTeamImplementation } from "./teamOrchestrator.js";
 import { proposeQaDefects } from "./qaDefects.js";
@@ -671,11 +672,12 @@ export class InternalWorkerOrchestrator {
 
     return this.withLeaseHeartbeat(claim, async () => {
       try {
-        const handled = await this.handleInternalReviewFeedback(
-          context,
-          claim,
-          branch,
-          mergeRequest,
+        await this.assertExecutionLease(claim.task.id);
+        if (this.resolveExecutionContext) {
+          context = await this.resolveExecutionContext(context, await this.taskTracker.getTask(claim.task.id));
+        }
+        const handled = await this.withBudget(context, claim.task.id, () =>
+          this.handleInternalReviewFeedback(context, claim, branch, mergeRequest),
         );
         await this.syncExternalMirror(claim.task.id);
         return handled;
@@ -776,6 +778,26 @@ export class InternalWorkerOrchestrator {
     }
   }
 
+  private withBudget<T>(context: InternalExecutionContext, taskId: string, run: () => Promise<T>): Promise<T> {
+    return withAgentBudget(context.config.tokenBudget, async entry => {
+      const used = entry.usage ? String(entry.usage.input + entry.usage.output) : "нет данных";
+      const limit = entry.limit ? " / " + entry.limit : "";
+      const status = { completed: "вызов завершён", failed: "ошибка", clarification: "нужно уточнение" }[entry.status];
+      const message = [
+        entry.agent, entry.model, status, (entry.durationMs / 1000).toFixed(1) + " с",
+        "токены " + used, "всего " + (entry.incomplete ? "≥ " : "") + entry.cumulativeUsage + limit,
+      ].join(" · ");
+      this.logger.info(message, { taskId, ...entry });
+      try {
+        await this.workflow.recordLifecycleEvent(taskId, {
+          kind: "agent_usage", source: "worker_agent", message, payload: { ...entry },
+        });
+      } catch {
+        this.logger.warn("Unable to record agent usage.", { taskId });
+      }
+    }, run);
+  }
+
   private async processClaimedTask(
     context: InternalExecutionContext,
     claim: ClaimedTask,
@@ -792,7 +814,7 @@ export class InternalWorkerOrchestrator {
       await this.assertExecutionLease(claim.task.id);
       if (this.resolveExecutionContext) context = await this.resolveExecutionContext(context, await this.taskTracker.getTask(claim.task.id));
       await this.syncExternalMirror(claim.task.id);
-      const outcome = await this.processTask(context, claim);
+      const outcome = await this.withBudget(context, claim.task.id, () => this.processTask(context, claim));
       await this.syncExternalMirror(claim.task.id);
       this.telemetry.recordTaskFinished(
         this.taskContext(context, claim.task.id),
@@ -948,10 +970,12 @@ export class InternalWorkerOrchestrator {
         memoryContext,
         imageContext,
       );
+      const policy = executionPolicy(context.config, analysisDecision);
       const teamMode = context.config.teamModeEnabled && !resumeContext;
       const execution = await this.runCodexStage(context, task.id, "implementation", (observer) => {
         if (teamMode) {
           return runTeamImplementation({
+            policy,
             repoPath: context.config.repoPath,
             codex: context.codex,
             prompt: implementationPrompt,
@@ -963,6 +987,9 @@ export class InternalWorkerOrchestrator {
               });
             },
           });
+        }
+        if (policy.model && !resumeContext) {
+          return context.codex.runInitial(implementationPrompt, observer, { ...codexOptions, model: policy.model });
         }
         return resumeContext
           ? this.runResumeOrInitial(
@@ -1132,7 +1159,6 @@ export class InternalWorkerOrchestrator {
   ): Promise<boolean> {
     const task = await this.taskTracker.getTask(claim.task.id);
     await this.assertExecutionLease(task.id);
-    if (this.resolveExecutionContext) context = await this.resolveExecutionContext(context, task);
     const previousMetadata = latestReviewMetadataForMergeRequest(
       task.reviewMetadata,
       mergeRequest.iid,
@@ -1849,7 +1875,7 @@ export class InternalWorkerOrchestrator {
         });
     };
     await this.assertExecutionLease(taskId);
-    const execution = await run(observer);
+    const execution = await withAgentStage(stage, () => run(observer));
     await this.assertExecutionLease(taskId);
     await observerFlush;
     const completedAt = new Date().toISOString();

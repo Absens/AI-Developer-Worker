@@ -43,6 +43,8 @@ const managedProfile = (id: string, active: ActiveProject, repoPath: string): Re
     securityScanCommand: definition.securityScanCommand,
     sastCommand: definition.sastCommand,
     coverageCommand: definition.coverageCommand,
+    economyModel: definition.economyModel,
+    tokenBudget: definition.tokenBudget,
     teamModeEnabled: definition.teamModeEnabled,
     visualQaDir: definition.visualQaDir,
     visualQaPath: definition.visualQaPath,

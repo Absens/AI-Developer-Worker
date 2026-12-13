@@ -1328,6 +1328,8 @@ describe("config", () => {
       TRACKER_TAG: "ai_dev",
       REPO_PATH: "/workspace/backend",
       BASE_BRANCH: "develop",
+      CODEX_TOKEN_BUDGET: "50000",
+      CODEX_ECONOMY_MODEL: "small-model",
       MAX_FIX_ATTEMPTS: "2",
       WORKER_ID: "worker-1",
     };
@@ -1353,6 +1355,10 @@ describe("config", () => {
       fleetConfig,
       fleetConfig.repositories[0]!,
     );
+    expect(runtimeConfig).toMatchObject({ tokenBudget: 50000, economyModel: "small-model" });
+    for (const invalid of ["123abc", "0", "1.5", "1000000001"]) {
+      expect(() => loadConfig({ ...env, CODEX_TOKEN_BUDGET: invalid })).toThrow(/CODEX_TOKEN_BUDGET/);
+    }
     expect(runtimeConfig.trackerImageContext).toEqual(appConfig.trackerImageContext);
   });
 

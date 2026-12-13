@@ -85,7 +85,7 @@ export async function reviewAndPush(input: ReviewInput): Promise<void> {
     ...(input.memory ? [input.memory.prompt()] : []),
     JSON.stringify({ title: issue.title, description: issue.description, acceptanceCriteria: input.acceptanceCriteria }),
   ].join("\n");
-  const result = await codex.runInitial(prompt, undefined, { sandbox: "read-only", outputSchema });
+  const result = await codex.runInitial(prompt, undefined, { agent: "reviewer", sandbox: "read-only", outputSchema });
   await input.assertLease?.();
   if (result.process.exitCode !== 0 || result.process.timedOut || result.clarification || result.question) {
     throw new PermanentTaskError("Reviewer did not complete. Publication stopped.");

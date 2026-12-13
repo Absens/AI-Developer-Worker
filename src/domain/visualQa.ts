@@ -67,7 +67,7 @@ export async function runVisualQa(settings: VisualQaSettings, options: VisualQaO
       "Use an empty array for each viewport without defects. Avoid aesthetic preferences. Report unusable screenshots as defects.",
       JSON.stringify({ path, title: options.task?.title, description: options.task?.description,
         acceptanceCriteria: options.task?.acceptanceCriteria }),
-    ].join("\n"), undefined, { sandbox: "read-only", imagePaths: [...imagePaths], outputSchema: schema });
+    ].join("\n"), undefined, { agent: "visual-qa", sandbox: "read-only", imagePaths: [...imagePaths], outputSchema: schema });
     if (response.process.exitCode !== 0 || response.process.timedOut || response.clarification || response.question) throw new Error();
     const issues = [...problems, ...findings(response.finalMessage ?? "")];
     return issues.length ? result("failed", ["Visual QA " + path, ...issues].join("\n"))
