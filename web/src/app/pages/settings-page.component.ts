@@ -295,7 +295,10 @@ export class SettingsPageComponent implements OnInit {
       if (value) definition[key] = value;
       else delete definition[key];
     }
-    if (!definition.visualQaDir) delete definition.visualQaPath;
+    if (!definition.visualQaDir) {
+      delete definition.visualQaPath;
+      delete definition.qaScenariosEnabled;
+    }
     if (definition.coverageCommand) {
       if (minCoveragePercent != null) definition.minCoveragePercent = minCoveragePercent;
     } else {

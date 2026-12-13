@@ -210,6 +210,11 @@ test.describe.serial('task tracker console production flows', () => {
     await page.getByTestId('command-confirm').click();
     await expect(page.getByTestId('task-detail')).toContainText('Готова');
 
+    await page.goto('/tasks/mr-task');
+    const qaReport = page.getByTestId('qa-scenario-report');
+    await qaReport.locator('summary').click();
+    await expect(qaReport.locator('p')).toContainText('Расчёт корзины');
+
     await page.goto('/tasks/acceptance-task');
     await page.getByTestId('command-accept-result').click();
     await page.getByTestId('command-reason').fill('Проверены критерии в тестовом окружении.');
