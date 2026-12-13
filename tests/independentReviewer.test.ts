@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import type { EngineeringMemory } from "../src/domain/engineeringMemory.js";
 import { reviewAndPush } from "../src/domain/independentReviewer.js";
 import type { CodexRunner, GitService } from "../src/models/types.js";
 
@@ -12,7 +13,7 @@ const setup = (message = JSON.stringify(approved)) => {
     getReviewBaseSha: async () => "b".repeat(40), push } as unknown as GitService;
   const runInitial = vi.fn(async () => ({ process: { exitCode: 0, stdout: "", stderr: "" }, finalMessage: message }));
   const codex = { runInitial } as unknown as CodexRunner;
-  const run = (enabled = true) => reviewAndPush({ config: { independentReviewerEnabled: enabled },
+  const run = (enabled = true, memory?: EngineeringMemory) => reviewAndPush({ memory, config: { independentReviewerEnabled: enabled },
     git, codex, branch: "feature/test", issue: { title: "Test", description: "Test" }, record });
   return { push, run, record, getHeadSha, runInitial };
 };
@@ -48,4 +49,22 @@ it("blocks a failed model process even if it produced a valid approval", async (
   f.runInitial.mockResolvedValueOnce({ process: { exitCode: 1, stdout: "", stderr: "" }, finalMessage: JSON.stringify(approved) });
   await expect(f.run()).rejects.toThrow(/did not complete/);
   expect(f.push).not.toHaveBeenCalled();
+});
+
+it("records only review feedback on a rejected verdict and never pushes", async () => {
+  const lessons = { architecture: "", repair: "", review: "Проверяй пустые списки." };
+  const f = setup(JSON.stringify({ ...approved, verdict: "request_changes", blockers: ["List is empty"], lessons }));
+  const save = vi.fn();
+  await expect(f.run(true, { prompt: () => "", save, observe: vi.fn() })).rejects.toThrow(/request_changes/);
+  expect(save).toHaveBeenCalledWith(commit, false, true, lessons);
+  expect(f.push).not.toHaveBeenCalled();
+  expect(JSON.stringify(f.record.mock.calls)).not.toContain(lessons.review);
+});
+
+it("does not learn a solution when the approved push fails", async () => {
+  const f = setup(JSON.stringify({ ...approved, lessons: { architecture: "proposal" } }));
+  const save = vi.fn();
+  f.push.mockRejectedValueOnce(new Error("push failed"));
+  await expect(f.run(true, { prompt: () => "", save, observe: vi.fn() })).rejects.toThrow("push failed");
+  expect(save).not.toHaveBeenCalled();
 });

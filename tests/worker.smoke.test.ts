@@ -7,6 +7,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SelfImprovement } from "../src/domain/telegramAssistant/selfImprovement.js";
+import { FileMemoryStore } from "../src/domain/memoryStore.js";
+import { AssistantLearning } from "../src/domain/telegramAssistant/learning.js";
+import { parseMemoryConfig } from "../src/config.js";
 import { buildApplication } from "../src/app.js";
 
 const STATUS_MAP = JSON.stringify({
@@ -276,7 +279,8 @@ const reviewerStub = [
   "  if (args.includes('resume') || args[args.indexOf('--sandbox') + 1] !== 'read-only' || !args.includes('--output-schema')) process.exit(3);",
   "  const commit = require('node:child_process').execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();",
   "  if (!stdin.includes(commit)) process.exit(4);",
-  "  fs.writeFileSync(outputPath, JSON.stringify({commit, verdict:'approve', summary:'Reviewed', blockers:[], warnings:['Check docs']}));",
+  "  const lessons = stdin.includes('For lessons,') ? {architecture:'Use a single transaction per import.',repair:'',review:''} : undefined;",
+  "  fs.writeFileSync(outputPath, JSON.stringify({commit, lessons, verdict:'approve', summary:'Reviewed', blockers:[], warnings:['Check docs']}));",
   "  process.exit(0);",
   "}",
 ];
@@ -469,6 +473,7 @@ describe("worker smoke", () => {
         "const isAnalysis = stdin.includes('Mode: analysis-only');",
         ...reviewerStub,
         "if (stdin.startsWith('Mode: team planner')) {",
+        "  if (!stdin.includes('Approved planning context')) process.exit(12);",
         "  if (!args.includes('read-only') || args.includes('resume')) process.exit(9);",
         "  fs.writeFileSync(outputPath, JSON.stringify({tasks:[",
         "    {id:'api',role:'backend',files:['internal-output.txt'],goal:'API',dependsOn:[]},",
@@ -533,6 +538,8 @@ describe("worker smoke", () => {
         TASK_TRACKER_PROVIDER: "internal",
         TASK_TRACKER_STORAGE: "memory",
         TASK_INTAKE_MODE: "standalone",
+        MEMORY_ENABLED: String(mode === "team"),
+        MEMORY_DIR: join(workspace, "memory"),
         TEAM_MODE_ENABLED: String(mode === "team"),
         INDEPENDENT_REVIEWER_ENABLED: String(mode !== "team"),
         YANDEX_SYNC_ENABLED: "false",
@@ -551,6 +558,13 @@ describe("worker smoke", () => {
         WORKER_RUN_ONCE: "true",
       };
 
+      const memory = new FileMemoryStore(parseMemoryConfig(env));
+      const learning = new AssistantLearning(memory);
+      if (mode === "team") {
+        const proposed = await learning.command("/remember default Approved planning context", ["default"], 42, 1);
+        const id = proposed.match(/learn-[a-f0-9]+/)?.[0];
+        await learning.command("/approve_rule default " + id, ["default"], 42, 2);
+      }
       const { orchestrator, taskTracker } = buildApplication(env);
       if (!taskTracker) {
         throw new Error("Expected internal task tracker.");
@@ -648,6 +662,12 @@ describe("worker smoke", () => {
         ]),
       );
       if (mode === "team") {
+        const lessons = await learning.scan("default", new Date());
+        expect(lessons.find(item => item.state === "pending")).toMatchObject({
+          rule: { instruction: "Use a single transaction per import." },
+          evidence: { commit, issueKey: taskId, kind: "architecture" },
+        });
+        expect(await memory.loadPromptRules("default")).toHaveLength(1);
         expect(task.events.filter(e => e.kind === "team_wave_completed").map(e => e.payload?.agents))
           .toEqual([["backend/api", "frontend/ui"], ["qa/tests"]]);
         expect(runGit(["ls-files"], repoPath)).toContain("test.txt");

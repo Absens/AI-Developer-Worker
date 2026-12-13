@@ -24,6 +24,7 @@ import type { Logger } from "../utils/logger.js";
 import { sanitizeRepositoryKey } from "../utils/repositoryKey.js";
 
 export interface MemoryStore {
+  updateLearning?<T>(repositoryName: string, change: (entries: LearningDecision[]) => T): Promise<T>;
   ensureRepository(
     repositoryName: string,
     metadata?: { gitlabProjectId?: string },
@@ -329,7 +330,29 @@ const validatePromptRules = (value: unknown): PromptRule[] => {
   return value.map((entry, index) => validatePromptRule(entry, `promptRules[${index}]`));
 };
 
+export interface ReviewEvidence {
+  commit: string;
+  issueKey: string;
+  kind: "architecture" | "repair" | "review";
+  recoveredGates: string[];
+}
+
+function validateEvidence(value: unknown, path: string): ReviewEvidence {
+  const raw = requireRecord(value, path);
+  const commit = requireString(raw.commit, path + ".commit");
+  const issueKey = requireString(raw.issueKey, path + ".issueKey");
+  const recoveredGates = requireStringArray(raw.recoveredGates, path + ".recoveredGates");
+  const kind = raw.kind;
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit) ||
+      (kind !== "architecture" && kind !== "repair" && kind !== "review") ||
+      (kind === "repair") !== (recoveredGates.length > 0)) {
+    throw new Error(path + " has invalid review evidence.");
+  }
+  return { commit, issueKey, kind, recoveredGates };
+}
+
 export interface LearningDecision {
+  evidence?: ReviewEvidence;
   rule: PromptRule;
   state: "pending" | "approved" | "rejected" | "revoked";
   actor: string;
@@ -354,7 +377,8 @@ const validateLearning = (value: unknown, repository: string): LearningDecision[
       throw new Error(path + " has inconsistent learning metadata.");
     }
     ids.add(rule.id);
-    return { rule, state, actor };
+    const evidence = entry.evidence === undefined ? undefined : validateEvidence(entry.evidence, path + ".evidence");
+    return { rule, state, actor, ...(evidence ? { evidence } : {}) };
   });
 };
 
