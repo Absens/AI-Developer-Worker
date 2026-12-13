@@ -306,6 +306,14 @@
                 <summary>Параметры исполнителя</summary>
                 <div class="settings-fields">
                   <label class="field"><span>Модель</span><input pInputText name="model" maxlength="120" [(ngModel)]="project.model" placeholder="Настройка исполнителя" /></label>
+                  <label class="field"><span>Модель для простых задач</span>
+                    <input pInputText name="economyModel" maxlength="120" [(ngModel)]="project.economyModel" placeholder="Основная модель" />
+                    <small>Для небольших правок документации и тестов с низким риском.</small>
+                  </label>
+                  <label class="field"><span>Бюджет токенов на запуск задачи</span>
+                    <input pInputText type="number" name="tokenBudget" [(ngModel)]="project.tokenBudget" min="1" max="1000000000" placeholder="Без ограничения" (invalid)="runnerFields.open = true" />
+                    <small>При заданном бюджете агенты работают по очереди. Лимит проверяется между вызовами Codex.</small>
+                  </label>
                   <label class="field"><span>Тайм-аут Codex, сек.</span><input pInputText type="number" name="timeoutSeconds" [(ngModel)]="project.timeoutSeconds" min="30" max="7200" required (invalid)="runnerFields.open = true" /></label>
                   <label class="field"><span>Попытки исправления после проверок</span><input pInputText type="number" name="maxFixAttempts" [(ngModel)]="project.maxFixAttempts" min="0" max="5" required (invalid)="runnerFields.open = true" /></label>
                   <div class="field">

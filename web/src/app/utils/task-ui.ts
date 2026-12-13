@@ -54,6 +54,8 @@ const STATUS_LABELS: Record<string, string> = {
   done: 'Завершена',
   failed: 'Ошибка',
   cancelled: 'Отменена',
+  agent_usage: 'Расход Codex',
+  team_agent_result: 'Результат специалиста',
   codex_agent_message: 'Сообщение Codex',
   codex_command_started: 'Команда Codex началась',
   codex_command_progress: 'Codex выполняется',

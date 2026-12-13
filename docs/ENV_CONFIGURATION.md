@@ -68,6 +68,8 @@ Copy-Item .env.example .env
 | `CODEX_CLI_COMMAND` | Нет | `codex` | Укажите executable, который запускает Codex CLI. Оставьте `codex`, если не нужен wrapper launcher. |
 | `CODEX_CLI_ARGS_JSON` | Нет | `[]` | JSON-массив аргументов launcher или глобальных флагов Codex, передаваемых перед `exec`, например `["--search","--ask-for-approval","never"]`. |
 | `CODEX_MODEL` | Нет | Не задано | Необязательное явное имя модели Codex, если нужны воспроизводимые запуски. |
+| `CODEX_ECONOMY_MODEL` | Нет | Не задано | Модель для небольших изменений документации и тестов. В Fleet используется поле `economyModel`. |
+| `CODEX_TOKEN_BUDGET` | Нет | Без ограничения | От 1 до 1 000 000 000 токенов на запуск задачи. В Fleet используется поле `tokenBudget`. [Как работает лимит](VALIDATION_POLICY.md#бюджет-агентов). |
 | `CODEX_PROFILE` | Нет | Не задано | Необязательное имя профиля из файла `$CODEX_HOME/<имя>.config.toml`. |
 | `CODEX_SANDBOX` | Нет | `danger-full-access` | Варианты: `read-only`, `workspace-write`, `danger-full-access`. Значение по умолчанию даёт агенту широкие права и **не рекомендовано для недоверенного кода / корпоративного production** без изоляции файлов, сети и секретов. |
 | `CODEX_EXEC_ARGS_JSON` | Нет | `[]` | JSON-массив дополнительных аргументов, которые принимает `codex exec --help`, например `--add-dir /workspace/shared`. Не помещайте сюда launcher/global flags. |
