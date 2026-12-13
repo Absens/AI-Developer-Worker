@@ -1,3 +1,4 @@
+import { reviewAndPush } from "./independentReviewer.js";
 import { answerToQuestion, latestUnambiguousQuestion } from "./taskTracker/clarification.js";
 import type {
   AppConfig,
@@ -1272,8 +1273,7 @@ export class InternalWorkerOrchestrator {
         );
       }
 
-      await this.assertExecutionLease(task.id);
-      await context.git.push(checkedOutBranch);
+      await this.pushReviewed(context, task.id, issue, checkedOutBranch);
       const validationSummary = this.formatValidationSummary(validation);
       const replyBody = formatReviewReplyBody(headAfter, validationSummary);
       for (const discussion of pendingDiscussions) {
@@ -1694,6 +1694,18 @@ export class InternalWorkerOrchestrator {
     return validation;
   }
 
+  private async pushReviewed(context: InternalExecutionContext, taskId: string, issue: TrackerIssue, branch: string) {
+    const task = context.config.independentReviewerEnabled ? await this.taskTracker.getTask(taskId) : undefined;
+    await reviewAndPush({
+      config: context.config, git: context.git, codex: context.codex, branch,
+      issue: task ?? issue, acceptanceCriteria: task?.acceptanceCriteria,
+      assertLease: () => this.assertExecutionLease(taskId),
+      record: (report, message) => this.workflow.recordLifecycleEvent(taskId, {
+        kind: "independent_review", source: "worker_agent", message, payload: { ...report },
+      }),
+    });
+  }
+
   private async publish(
     context: InternalExecutionContext,
     taskId: string,
@@ -1717,8 +1729,7 @@ export class InternalWorkerOrchestrator {
         buildCommitMessage({ issue, changedFiles, summary: implementationSummary }),
       );
     }
-    await this.assertExecutionLease(taskId);
-    await context.git.push(branch);
+    await this.pushReviewed(context, taskId, issue, branch);
     const changedFiles = await context.git.getChangedFilesFromBase();
     let mergeRequest = existingMr ?? (await context.gitlab.findOpenMergeRequestByBranch(branch));
     const outcome: "created" | "reused" = mergeRequest ? "reused" : "created";

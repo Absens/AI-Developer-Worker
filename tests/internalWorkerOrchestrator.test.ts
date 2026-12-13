@@ -1086,3 +1086,31 @@ describe("InternalWorkerOrchestrator same-timestamp clarification recovery", () 
     expect((await tracker.getTask(task.id)).status).toBe("review");
   });
 });
+
+it("stops a rejected implementation before pushing or opening a GitLab MR", async () => {
+  const tracker = new InMemoryTaskTrackerClient();
+  const task = await tracker.createTask(baseTaskInput());
+  const git = Object.assign(new FakeGitService(), { getReviewBaseSha: async () => "b".repeat(40) });
+  const commit = "a".repeat(40);
+  git.getHeadSha = async () => commit;
+  const gitlab = new FakeGitLabService();
+  const codex = new FakeCodexRunner(git);
+  const initial = codex.runInitial.bind(codex);
+  codex.runInitial = async (prompt, observer, options) => {
+    if (!prompt.includes("independent code reviewer")) return initial(prompt, observer, options);
+    expect(prompt).toContain("Task is handled.");
+    expect(options?.sandbox).toBe("read-only");
+    return { process: { stdout: "", stderr: "", exitCode: 0 },
+      finalMessage: JSON.stringify({ commit, verdict: "request_changes", summary: "Needs work",
+        blockers: ["src/example.ts:2 missing validation"], warnings: [] }) };
+  };
+  const orchestrator = new InternalWorkerOrchestrator(createGlobalConfig(), [
+    { profile, config: createAppConfig({ independentReviewerEnabled: true }), git, gitlab, codex },
+  ], tracker, new Logger());
+  await orchestrator.runOnce();
+  const result = await tracker.getTask(task.id);
+  expect(result.status).toBe("failed");
+  expect(result.events.find(e => e.kind === "independent_review")?.message).toContain("missing validation");
+  expect(git.pushes).toEqual([]);
+  expect(gitlab.createCalls).toEqual([]);
+});

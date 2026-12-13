@@ -45,7 +45,7 @@ describe('Managed settings UI', () => {
     const fixture = TestBed.createComponent(SettingsPageComponent);
     fixture.detectChanges();
     const http = TestBed.inject(HttpTestingController);
-    const agents = { telegramEnabled: false, adminIds: '', taskCreationEnabled: false, projectManagerEnabled: false,
+    const agents = { independentReviewerEnabled: false, telegramEnabled: false, adminIds: '', taskCreationEnabled: false, projectManagerEnabled: false,
       memoryEnabled: false, selfImprovementRepository: '', ctoEnabled: false, ctoAdminId: '', ctoTime: '09:00',
       ctoTimeZone: 'UTC', ctoUseCodex: false, botCredentialConfigured: false, status: 'ready' };
     http.expectOne('/api/settings').flush({ ...empty, agents });

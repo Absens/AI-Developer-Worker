@@ -32,6 +32,7 @@ export interface ProjectCatalogEntry {
 }
 
 export interface AgentOptionsDto {
+  independentReviewerEnabled: boolean;
   telegramEnabled: boolean;
   adminIds: string;
   taskCreationEnabled: boolean;

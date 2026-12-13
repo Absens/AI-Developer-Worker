@@ -1,3 +1,4 @@
+import { reviewAndPush } from "./independentReviewer.js";
 import type {
   AppConfig,
   ClarificationQuestion,
@@ -1391,7 +1392,7 @@ export class WorkerOrchestrator {
       );
     }
 
-    await this.git.push(checkedOutBranch);
+    await this.pushReviewed(issue, checkedOutBranch);
 
     const validationSummary = this.formatValidationSummary(validation);
     const replyBody = formatReviewReplyBody(headAfter, validationSummary);
@@ -2560,6 +2561,13 @@ export class WorkerOrchestrator {
       .join("\n");
   }
 
+  private async pushReviewed(issue: TrackerIssue, branch: string) {
+    await reviewAndPush({
+      config: this.config, git: this.git, codex: this.codex, issue, branch,
+      record: (_report, message) => this.tracker.addComment(issue.key, message),
+    });
+  }
+
   private async publish(
     issue: TrackerIssue,
     branch: string,
@@ -2587,7 +2595,7 @@ export class WorkerOrchestrator {
       );
     }
 
-    await this.git.push(branch);
+    await this.pushReviewed(issue, branch);
     const changedFiles = await this.git.getChangedFilesFromBase();
 
     let mergeRequest = existingMr ?? (await this.gitlab.findOpenMergeRequestByBranch(branch));

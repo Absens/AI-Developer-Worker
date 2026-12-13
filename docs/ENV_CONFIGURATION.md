@@ -71,6 +71,7 @@ Copy-Item .env.example .env
 | `CODEX_PROFILE` | Нет | Не задано | Необязательное имя профиля из файла `$CODEX_HOME/<имя>.config.toml`. |
 | `CODEX_SANDBOX` | Нет | `danger-full-access` | Варианты: `read-only`, `workspace-write`, `danger-full-access`. Значение по умолчанию даёт агенту широкие права и **не рекомендовано для недоверенного кода / корпоративного production** без изоляции файлов, сети и секретов. |
 | `CODEX_EXEC_ARGS_JSON` | Нет | `[]` | JSON-массив дополнительных аргументов, которые принимает `codex exec --help`, например `--add-dir /workspace/shared`. Не помещайте сюда launcher/global flags. |
+| `INDEPENDENT_REVIEWER_ENABLED` | Нет | `false` | [Независимое ревью](VALIDATION_POLICY.md) перед отправкой коммита во внутреннем и direct Yandex конвейерах. В Managed включается через консоль. |
 | `CODEX_SELF_REVIEW_ENABLED` | Нет | `false` | When `true`, run `codex exec review` after quality gates and before publishing a merge request. Blocking findings are sent through the Codex fix loop. |
 | `CODEX_SELF_REVIEW_MAX_FIX_ATTEMPTS` | Нет | `1` | Positive integer. Maximum number of Codex fix attempts for blocking self-review findings before the task fails without publishing. |
 | `CODEX_TIMEOUT_SECONDS` | Нет | `1800` | Жесткий timeout для одного процесса `codex exec`. Если timeout достигнут, воркер завершает этот процесс Codex и считает запуск неуспешным. |

@@ -4,7 +4,7 @@ import { SettingsError, type SettingsDocument } from "./types.js";
 
 export const agentDefaults = {
   telegramEnabled: false, adminIds: "", taskCreationEnabled: false,
-  memoryEnabled: false, projectManagerEnabled: false, selfImprovementRepository: "",
+  independentReviewerEnabled: false, memoryEnabled: false, projectManagerEnabled: false, selfImprovementRepository: "",
   ctoEnabled: false, ctoAdminId: "", ctoTime: "09:00", ctoTimeZone: "UTC", ctoUseCodex: false,
 };
 export type AgentOptions = typeof agentDefaults;
@@ -31,7 +31,9 @@ export const telegramConfig = (a: AgentOptions, token?: string) => parseTelegram
 export function updateAgents(data: SettingsDocument, input: Record<string, unknown>, cipher: TokenCipher) {
   const options = { ...agentDefaults };
   for (const [key, fallback] of Object.entries(agentDefaults)) {
-    const value = input[key];
+    // Older consoles omit this option. Preserve the current gate on unrelated saves.
+    const value = key === "independentReviewerEnabled" && input[key] === undefined
+      ? data.agents?.options.independentReviewerEnabled ?? false : input[key];
     if (typeof value !== typeof fallback || (typeof value === "string" && value.length > 512)) {
       throw new SettingsError(400, "Проверьте поля настроек агентов.");
     }
