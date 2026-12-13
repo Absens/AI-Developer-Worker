@@ -32,14 +32,17 @@ services:
       SETTINGS_WORKSPACE_ROOT: /workspace/repos
       OBSERVABILITY_HOST: 0.0.0.0
       OBSERVABILITY_PORT: "9464"
+      AI_WORKSPACE_DIR: ${AI_WORKSPACE_DIR:-}
       CODEX_HOME: /codex-home
       CODEX_SANDBOX: workspace-write
       CODEX_API_KEY: ${CODEX_API_KEY:-}
       WORKER_ID: managed-worker-1
     volumes:
+      - ai-dialogues:/ai-dialogues
       - managed-workspaces:/workspace/repos
       - managed-codex:/codex-home
 volumes:
+  ai-dialogues:
   managed-postgres:
   managed-workspaces:
   managed-codex:

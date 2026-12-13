@@ -1,0 +1,104 @@
+<header class="row"><h1>AI Workspace</h1>
+@if (session.session()?.capabilities?.['canUseWorkspace']) {
+  <select aria-label="Проект" [disabled]="busy()" [ngModel]="repository" (ngModelChange)="select($event)">
+    @for (repo of directory.options(); track repo.id) { <option [value]="repo.id">{{ repo.label }}</option> }
+  </select>
+}
+</header>
+@if (!session.session()?.capabilities?.['canUseWorkspace']) {
+  <p>Для чата нужен доступ администратора и включённый AI Workspace.</p>
+} @else if (!repository) {
+  <p>Нет доступных проектов. Проверьте настройки репозиториев.</p>
+} @else {
+<div class="layout">
+  <aside>
+    <button class="primary" [disabled]="busy()" (click)="open()"><i class="pi pi-plus"></i> Новый диалог</button>
+    <div class="history">
+      @for (item of view().threads; track item.id) {
+        <button [disabled]="busy()" [class.selected]="item.id === view().chat?.id" (click)="open(item.id)">
+          {{item.title}}<small>{{ date(item.time) }}</small>
+        </button>
+      } @empty { <small>Здесь появятся диалоги проекта</small> }
+    </div>
+  </aside>
+  <div class="conversation">
+    @if (view().chat; as chat) {
+      <div class="row">
+        <details>
+          <summary>{{ usage() }}</summary>
+          <small>Только чат. Тарифы в USD за миллион токенов действуют до закрытия страницы.</small>
+          @for (model of models(); track model) {
+            <b>{{model}}</b>
+            <div class="prices">
+              <label>Ввод<input type="number" min="0" [(ngModel)]="rate(model).input"></label>
+              <label>Кэш<input type="number" min="0" [(ngModel)]="rate(model).cached"></label>
+              <label>Вывод<input type="number" min="0" [(ngModel)]="rate(model).output"></label>
+            </div>
+          }
+        </details>
+        <button [disabled]="busy()" (click)="deleting = !deleting">{{deleting ? 'Отмена' : 'Удалить диалог'}}</button>
+      </div>
+      @if (deleting) {
+        <button class="danger" [disabled]="busy()" (click)="update('delete')">Удалить историю навсегда, сохранив задачу</button>
+      }
+      @for (turn of chat.turns; track $index) {
+        <article class="mine"><small>Вы · {{date(turn.time)}} {{turn.file ? ' · ' + turn.file : ''}}</small><p>{{turn.question}}</p></article>
+        <article><b><i class="pi pi-sparkles"></i> Codex · {{turn.model}}</b><p>{{turn.answer}}</p></article>
+      }
+      @if (chat.taskId) {
+        <section>
+          <div class="row"><a [routerLink]="['/',chat.taskId]">Задача {{chat.taskId}} <i class="pi pi-external-link"></i></a>
+            <strong>{{ view().activity ? status(view().activity!.status) : 'Нет данных о состоянии' }}</strong></div>
+          <details><summary>Утверждённый план</summary><p>{{chat.plan}}</p></details>
+          @if (view().activity; as task) {
+            @if (task.worker) { <small>Воркер · {{task.worker}}</small> }
+            @for (agent of task.agents; track agent) { <span class="agent">{{agent}}</span> }
+            @for (event of task.feed; track event.id) { <small>{{date(event.time)}} · {{event.message || event.kind}}</small> }
+            @if (task.status === 'human_testing') {
+              <label>Итог проверки ревизии {{task.revision}}<textarea [(ngModel)]="reason"></textarea></label>
+              <button [disabled]="busy() || !reason.trim()" (click)="accept()">Принять результат и завершить</button>
+            }
+          }
+        </section>
+      } @else if (!editing) {
+        <button class="outline" [disabled]="busy()" (click)="editing = true; plan = chat.turns.at(-1)!.answer">Подготовить задачу</button>
+      }
+    } @else if (!busy()) {
+      <div class="intro">
+        <i class="pi pi-sparkles"></i>
+        <h2>Что обсудим с командой?</h2>
+        <p>Codex изучит проект в режиме чтения. Перед запуском работы вы сможете изменить и утвердить план.</p>
+        @for (hint of ['Найди риски в проекте и составь план исправлений', 'Какие сценарии стоит покрыть тестами?']; track hint) {
+          <button (click)="question = hint">{{hint}}</button>
+        }
+      </div>
+    }
+    @if (progress()) { <article role="status"><b>Codex</b><p>{{progress()}}</p></article> }
+    @if (error()) { <p role="alert">{{error()}}</p> }
+    @if (editing) {
+      <section>
+        <b>{{view().chat?.turns?.[0]?.question?.slice(0,140)}}</b>
+        <label>Описание задачи для {{directory.repoLabel(repository)}}
+          <textarea rows="9" maxlength="16000" [disabled]="busy()" [(ngModel)]="plan"></textarea>
+        </label>
+        <small>В очередь попадут заголовок из первого вопроса и этот текст. Вложения останутся вне задачи.</small>
+        <div class="row"><button [disabled]="busy()" (click)="editing = false; plan = ''">Отмена</button>
+          <button class="primary" [disabled]="busy() || !plan.trim()" (click)="update('approve')">Утвердить и поставить в очередь</button></div>
+      </section>
+    } @else {
+      <div class="composer">
+        <textarea rows="3" maxlength="6000" aria-label="Сообщение" [disabled]="busy()" [(ngModel)]="question"
+          (keydown.control.enter)="send()" placeholder="Задайте вопрос о проекте…"></textarea>
+        <div class="row">
+          <input #upload hidden type="file" accept=".txt,.md,.csv,.log,.json,.ts,.js,.css,.sql,.html,.yaml,.yml,.py,.png,.jpeg,.jpg" (change)="attach(upload)">
+          <button [disabled]="busy()" (click)="file ? file = undefined : upload.click()">
+            <i class="pi pi-paperclip"></i> {{file ? file.name + ' ×' : 'Файл или скриншот'}}
+          </button>
+          <button class="primary" [disabled]="busy() || !question.trim()" (click)="send()">Отправить <i class="pi pi-arrow-up"></i></button>
+        </div>
+      </div>
+      <small>{{view().chat?.taskId ? 'Чат не меняет задачу. ' : ''}}Вложение доступно Codex только для текущего ответа. Не отправляйте секреты.</small>
+    }
+  </div>
+</div>
+}

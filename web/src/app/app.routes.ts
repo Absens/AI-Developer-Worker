@@ -16,6 +16,7 @@ export const routes: Routes = [
   { path: 'new', component: CreateTaskPageComponent, title: 'Новая задача' },
   { path: 'proposals', component: ProposalsPageComponent, title: 'Предложения' },
   { path: 'command-center', component: CommandCenterComponent, title: 'Центр управления' },
+  { path: 'workspace', loadComponent: () => import('./pages/workspace.component').then(m => m.WorkspaceComponent), title: 'AI Workspace' },
   { path: 'operations', component: OperationsPageComponent, title: 'Операции' },
   { path: 'goals', component: GoalsPageComponent, title: 'Цели проекта' },
   { path: 'goals/:goalId', component: GoalDetailPageComponent, title: 'Цель проекта' },
