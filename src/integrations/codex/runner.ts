@@ -562,6 +562,13 @@ export class CliCodexRunner implements CodexRunner {
     private readonly logger: Logger,
   ) {}
 
+  forWorkspace(repoPath: string): CliCodexRunner {
+    if (this.config.codexSandbox === "read-only") {
+      throw new Error("Team implementation requires a writable Codex sandbox.");
+    }
+    return new CliCodexRunner({ ...this.config, repoPath }, this.logger);
+  }
+
   runInitial(
     prompt: string,
     observer?: CodexRunObserver,

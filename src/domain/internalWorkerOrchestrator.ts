@@ -1,3 +1,4 @@
+import { runTeamImplementation } from "./teamOrchestrator.js";
 import { proposeQaDefects } from "./qaDefects.js";
 import type { QaSession } from "./qaScenarios.js";
 import { reviewAndPush } from "./independentReviewer.js";
@@ -946,8 +947,23 @@ export class InternalWorkerOrchestrator {
         memoryContext,
         imageContext,
       );
-      const execution = await this.runCodexStage(context, task.id, "implementation", (observer) =>
-        resumeContext
+      const teamMode = context.config.teamModeEnabled && !resumeContext;
+      const execution = await this.runCodexStage(context, task.id, "implementation", (observer) => {
+        if (teamMode) {
+          return runTeamImplementation({
+            repoPath: context.config.repoPath,
+            codex: context.codex,
+            prompt: implementationPrompt,
+            options: codexOptions,
+            checkLease: () => this.assertExecutionLease(task.id),
+            report: async (kind, message, agents) => {
+              await this.workflow.recordLifecycleEvent(task.id, {
+                kind, source: "worker_agent", message, payload: { agents },
+              });
+            },
+          });
+        }
+        return resumeContext
           ? this.runResumeOrInitial(
               context,
               issue,
@@ -967,9 +983,9 @@ export class InternalWorkerOrchestrator {
                 observer,
                 codexOptions,
               )
-            : context.codex.runInitial(implementationPrompt, observer, codexOptions),
-      );
-      activeThreadId = execution.threadId ?? activeThreadId;
+            : context.codex.runInitial(implementationPrompt, observer, codexOptions);
+      });
+      activeThreadId = teamMode ? undefined : execution.threadId ?? activeThreadId;
       if (execution.clarification) {
         await this.pauseForClarification(context, task.id, execution.clarification, activeThreadId);
         return "waiting";
@@ -1710,7 +1726,7 @@ export class InternalWorkerOrchestrator {
   }
 
   private async pushReviewed(context: InternalExecutionContext, taskId: string, issue: TrackerIssue, branch: string) {
-    const task = context.config.independentReviewerEnabled ? await this.taskTracker.getTask(taskId) : undefined;
+    const task = context.config.independentReviewerEnabled || context.config.teamModeEnabled ? await this.taskTracker.getTask(taskId) : undefined;
     await reviewAndPush({
       config: context.config, git: context.git, codex: context.codex, branch,
       issue: task ?? issue, acceptanceCriteria: task?.acceptanceCriteria,

@@ -22,6 +22,7 @@ export interface ProjectDefinition {
   minCoveragePercent?: number;
   visualQaDir?: string;
   visualQaPath?: string;
+  teamModeEnabled?: boolean;
   qaScenariosEnabled?: boolean;
   visualRegressionCommand?: string;
   model?: string;

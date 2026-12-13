@@ -567,6 +567,7 @@ export interface AppConfig {
   coverageReportWorkspaceOnly?: boolean;
   visualQaDir?: string;
   visualQaPath?: string;
+  teamModeEnabled?: boolean;
   qaScenariosEnabled?: boolean;
   visualRegressionCommand?: string;
   visualRegressionArtifactsDir?: string;
@@ -665,6 +666,7 @@ export interface RepositoryProfile {
   coverageReportFile?: string;
   visualQaDir?: string;
   visualQaPath?: string;
+  teamModeEnabled?: boolean;
   qaScenariosEnabled?: boolean;
   visualRegressionCommand?: string;
   visualRegressionArtifactsDir?: string;
@@ -1068,6 +1070,7 @@ export interface CodexProgressEvent {
 export type CodexRunObserver = (event: CodexProgressEvent) => void;
 
 export interface CodexRunner {
+  forWorkspace?(repoPath: string): CodexRunner;
   runInitial(
     prompt: string,
     observer?: CodexRunObserver,

@@ -232,6 +232,8 @@ it("validates the visual QA build and route before storing managed settings", ()
 });
 
 it("requires a visual QA build and an explicit boolean for interactive cases", () => {
+  expect(validateDefinition({ ...definition, teamModeEnabled: true }).teamModeEnabled).toBe(true);
+  expect(() => validateDefinition({ ...definition, teamModeEnabled: "false" })).toThrow(/командного/);
   expect(validateDefinition({ ...definition, visualQaDir: "dist", qaScenariosEnabled: true }).qaScenariosEnabled).toBe(true);
   expect(() => validateDefinition({ ...definition, qaScenariosEnabled: true })).toThrow(/Visual QA/);
   expect(() => validateDefinition({ ...definition, visualQaDir: "dist", qaScenariosEnabled: "false" })).toThrow(/QA/);

@@ -42,7 +42,7 @@ export function parseReview(raw: string, commit: string): ReviewReport {
 }
 
 interface ReviewInput {
-  config: Pick<AppConfig, "independentReviewerEnabled">;
+  config: Pick<AppConfig, "independentReviewerEnabled" | "teamModeEnabled">;
   git: GitService;
   codex: CodexRunner;
   issue: Pick<TrackerIssue, "title" | "description">;
@@ -56,7 +56,7 @@ interface ReviewInput {
 export async function reviewAndPush(input: ReviewInput): Promise<void> {
   const { config, git, codex, branch, issue } = input;
   await input.assertLease?.();
-  if (!config.independentReviewerEnabled) return git.push(branch);
+  if (!config.independentReviewerEnabled && !config.teamModeEnabled) return git.push(branch);
   const commit = await git.getHeadSha();
   const base = await git.getReviewBaseSha?.();
   if (!base || !shaPattern.test(base) || !shaPattern.test(commit) || base === commit ||

@@ -1,3 +1,4 @@
+import { runTeamImplementation } from "./teamOrchestrator.js";
 import type { QaSession } from "./qaScenarios.js";
 import { reviewAndPush } from "./independentReviewer.js";
 import type {
@@ -1064,8 +1065,20 @@ export class WorkerOrchestrator {
         memoryContext,
         imageContext,
       );
-      const execution = await this.runCodexStage(issue, "implementation", () =>
-        resumeContext
+      const teamMode = this.config.teamModeEnabled && !resumeContext;
+      const execution = await this.runCodexStage(issue, "implementation", () => {
+        if (teamMode) {
+          return runTeamImplementation({
+            repoPath: this.config.repoPath,
+            codex: this.codex,
+            prompt: implementationPrompt,
+            options: codexOptions,
+            report: async (kind, message, agents) => {
+              this.logger.info(message, { kind, agents, issueKey: issue.key });
+            },
+          });
+        }
+        return resumeContext
           ? this.runResumeOrInitial(
               issue,
               activeThreadId,
@@ -1081,10 +1094,10 @@ export class WorkerOrchestrator {
                 implementationPrompt,
                 codexOptions,
               )
-            : this.codex.runInitial(implementationPrompt, undefined, codexOptions),
-      );
+            : this.codex.runInitial(implementationPrompt, undefined, codexOptions);
+      });
 
-      activeThreadId = execution.threadId ?? activeThreadId;
+      activeThreadId = teamMode ? undefined : execution.threadId ?? activeThreadId;
       if (execution.clarification) {
         await this.pauseForClarification(issue, execution.clarification, activeThreadId);
         this.terminalOutcomes.set(issue.key, {
