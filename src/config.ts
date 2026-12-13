@@ -1,3 +1,4 @@
+import { validVisualQaSettings, type VisualQaSettings } from "./domain/visualQaConfig.js";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { extname, join } from "node:path";
@@ -2275,6 +2276,15 @@ const loadStatusMapFromFile = (
   return parseStatusMap(rawValue);
 };
 
+const visualQaSettings = (dir?: string, path?: string): VisualQaSettings => {
+  const visualQaDir = dir?.trim();
+  const visualQaPath = path?.trim();
+  if (!validVisualQaSettings({ visualQaDir, visualQaPath })) {
+    throw new ConfigurationError("Visual QA requires a relative build directory and a local route starting with /.");
+  }
+  return visualQaDir ? { visualQaDir, ...(visualQaPath ? { visualQaPath } : {}) } : {};
+};
+
 export const loadConfig = (env: NodeJS.ProcessEnv = process.env, options: { allowUnconfiguredRepository?: boolean } = {}): AppConfig => {
   const taskTracker = parseTaskTrackerConfig(env);
   const usesYandex = taskTrackerUsesYandex(taskTracker);
@@ -2400,6 +2410,7 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env, options: { allo
     ...(env.COVERAGE_REPORT_FILE?.trim()
       ? { coverageReportFile: env.COVERAGE_REPORT_FILE.trim() }
       : {}),
+    ...visualQaSettings(env.VISUAL_QA_DIR, env.VISUAL_QA_PATH),
     ...(env.VISUAL_REGRESSION_COMMAND?.trim()
       ? { visualRegressionCommand: env.VISUAL_REGRESSION_COMMAND.trim() }
       : {}),
@@ -2612,6 +2623,7 @@ const buildSingleRepositoryFleetConfig = (
       ...(config.coverageReportFile
         ? { coverageReportFile: config.coverageReportFile }
         : {}),
+      ...visualQaSettings(config.visualQaDir, config.visualQaPath),
       ...(config.visualRegressionCommand
         ? { visualRegressionCommand: config.visualRegressionCommand }
         : {}),
@@ -2800,6 +2812,7 @@ const parseRepositoryProfile = (
     ...(optionalProfileString(raw, "coverageReportFile", path)
       ? { coverageReportFile: optionalProfileString(raw, "coverageReportFile", path) }
       : {}),
+    ...visualQaSettings(optionalProfileString(raw, "visualQaDir", path), optionalProfileString(raw, "visualQaPath", path)),
     ...(optionalProfileString(raw, "visualRegressionCommand", path)
       ? {
           visualRegressionCommand: optionalProfileString(
@@ -3332,6 +3345,7 @@ export const buildRepositoryRuntimeConfig = (
   ...(repository.coverageReportFile
     ? { coverageReportFile: repository.coverageReportFile }
     : {}),
+  ...visualQaSettings(repository.visualQaDir, repository.visualQaPath),
   ...(repository.visualRegressionCommand
     ? { visualRegressionCommand: repository.visualRegressionCommand }
     : {}),

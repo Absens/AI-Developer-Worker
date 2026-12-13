@@ -1,3 +1,4 @@
+import { validVisualQaSettings } from "../visualQaConfig.js";
 import { SettingsError, type ProjectDefinition } from "./types.js";
 
 export const object = (value: unknown): Record<string, unknown> => {
@@ -28,7 +29,7 @@ export const validateDefinition = (input: unknown): ProjectDefinition => {
   const body = object(input);
   const optionalStrings = [
     "buildCommand", "typeCheckCommand", "securityScanCommand", "sastCommand", "coverageCommand",
-    "coverageReportFile", "visualRegressionCommand", "model",
+    "coverageReportFile", "visualRegressionCommand", "visualQaDir", "visualQaPath", "model",
   ] as const;
   const fields = [
     "name", "connectionId", "gitlabProjectId", "baseBranch", "testCommand", "lintCommand",
@@ -59,6 +60,9 @@ export const validateDefinition = (input: unknown): ProjectDefinition => {
     result[key] = string(value, key, key === "model" ? 120 : 4000);
   }
 
+  if (!validVisualQaSettings(result)) {
+    throw new SettingsError(400, "Visual QA требует относительный каталог сборки и путь страницы от корня сайта через /.");
+  }
   const minCoverage = body.minCoveragePercent;
   if (minCoverage !== undefined && minCoverage !== null) {
     if (typeof minCoverage !== "number" || !Number.isFinite(minCoverage) || minCoverage < 0 || minCoverage > 100) {

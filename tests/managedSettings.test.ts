@@ -224,3 +224,9 @@ it("serializes managed agent reloads, recovers from startup failures and stops o
   await controller.stop();
   expect(stop).toHaveBeenCalledTimes(2);
 });
+
+it("validates the visual QA build and route before storing managed settings", () => {
+  expect(validateDefinition({ ...definition, visualQaDir: "dist", visualQaPath: "/catalog" })).toMatchObject({ visualQaDir: "dist", visualQaPath: "/catalog" });
+  expect(() => validateDefinition({ ...definition, visualQaDir: "../outside" })).toThrow(/Visual QA/);
+  expect(() => validateDefinition({ ...definition, visualQaPath: "/catalog" })).toThrow(/Visual QA/);
+});

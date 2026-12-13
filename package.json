@@ -35,6 +35,7 @@
   },
   "dependencies": {
     "pg": "^8.20.0",
+    "playwright-core": "1.59.1",
     "yaml": "^2.8.3"
   }
 }

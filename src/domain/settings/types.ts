@@ -20,6 +20,8 @@ export interface ProjectDefinition {
   coverageCommand?: string;
   coverageReportFile?: string;
   minCoveragePercent?: number;
+  visualQaDir?: string;
+  visualQaPath?: string;
   visualRegressionCommand?: string;
   model?: string;
   timeoutSeconds: number;

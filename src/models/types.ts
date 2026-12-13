@@ -565,6 +565,8 @@ export interface AppConfig {
   minCoveragePercent?: number;
   coverageReportFile?: string;
   coverageReportWorkspaceOnly?: boolean;
+  visualQaDir?: string;
+  visualQaPath?: string;
   visualRegressionCommand?: string;
   visualRegressionArtifactsDir?: string;
   runOnce: boolean;
@@ -660,6 +662,8 @@ export interface RepositoryProfile {
   coverageCommand?: string;
   minCoveragePercent?: number;
   coverageReportFile?: string;
+  visualQaDir?: string;
+  visualQaPath?: string;
   visualRegressionCommand?: string;
   visualRegressionArtifactsDir?: string;
   gitRepositoryUrl?: string;

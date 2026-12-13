@@ -214,6 +214,8 @@ test('round-trips optional project checks and clears dependent settings', async 
   await runner.click();
   await field('securityScanCommand').fill('npm run security-check');
   await field('sastCommand').fill('npm run static-check');
+  await field('visualQaDir').fill('dist/browser');
+  await field('visualQaPath').fill('/catalog');
   await field('visualRegressionCommand').fill('npm run visual-check');
   await field('coverageCommand').fill('npm run coverage');
   await field('coverageReportFile').fill('coverage/coverage-summary.json');
@@ -235,7 +237,7 @@ test('round-trips optional project checks and clears dependent settings', async 
       ...definition,
       securityScanCommand: 'npm run security-check',
       sastCommand: 'npm run static-check',
-      visualRegressionCommand: 'npm run visual-check',
+      visualRegressionCommand: 'npm run visual-check', visualQaDir: 'dist/browser', visualQaPath: '/catalog',
       coverageCommand: 'npm run coverage',
       coverageReportFile: 'coverage/coverage-summary.json',
       minCoveragePercent: 92.5,
@@ -250,11 +252,15 @@ test('round-trips optional project checks and clears dependent settings', async 
   await expect(field('coverageReportFile')).toHaveValue('coverage/coverage-summary.json');
   await expect(field('minCoveragePercent')).toHaveValue('92.5');
   await expect(field('maxReviewFixAttempts')).toHaveValue('0');
+  await expect(field('visualQaPath')).toHaveValue('/catalog');
+  await field('visualQaDir').fill('');
   await field('coverageCommand').fill('');
   await expect(field('minCoveragePercent')).toHaveCount(0);
   await field('maxReviewFixAttempts').fill('');
   await save.click();
   await expect(editor).toHaveCount(0);
+  expect(updates[1].definition).not.toHaveProperty('visualQaPath');
+  expect(updates[1].definition).not.toHaveProperty('visualQaDir');
   expect(updates[1].expectedRevision).toBe(4);
   expect(updates[1].definition).not.toHaveProperty('coverageCommand');
   expect(updates[1].definition).not.toHaveProperty('coverageReportFile');

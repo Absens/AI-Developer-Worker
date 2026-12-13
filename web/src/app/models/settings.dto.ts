@@ -1,7 +1,9 @@
 export interface ProjectDefinitionDto {
   name: string; connectionId: string; gitlabProjectId: string; baseBranch: string;
   testCommand: string; lintCommand: string; buildCommand?: string; typeCheckCommand?: string;
-  securityScanCommand?: string; sastCommand?: string; coverageCommand?: string; visualRegressionCommand?: string;
+  securityScanCommand?: string; sastCommand?: string; coverageCommand?: string; visualQaDir?: string;
+  visualQaPath?: string;
+  visualRegressionCommand?: string;
   coverageReportFile?: string; minCoveragePercent?: number;
   model?: string; timeoutSeconds: number; maxFixAttempts: number; maxReviewFixAttempts?: number;
 }

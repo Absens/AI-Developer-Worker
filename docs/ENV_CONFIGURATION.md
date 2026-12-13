@@ -175,6 +175,10 @@ Copy-Item .env.example .env
 | `COVERAGE_COMMAND` | Нет | Не задано | Необязательная coverage gate command. Воркер ожидает Istanbul/Vitest-style summary из `COVERAGE_REPORT_FILE` или stdout. |
 | `MIN_COVERAGE_PERCENT` | Нет | Не задано | Необязательный threshold общего line coverage от `0` до `100`. Если задан, более низкое coverage блокирует publish. |
 | `COVERAGE_REPORT_FILE` | Нет | Не задано | Необязательный path к coverage summary относительно `REPO_PATH`, например `coverage/coverage-summary.json`. Предпочтительнее, чем parsing stdout. |
+| `VISUAL_QA_DIR` | Нет | Выключено | Каталог с index.html относительно репозитория для [Visual QA](VALIDATION_POLICY.md#visual-qa). |
+| `VISUAL_QA_PATH` | Нет | `/` | Локальный путь страницы, например `/catalog`. |
+| `VISUAL_QA_CHROMIUM_PATH` | Нет | Браузер Playwright | Путь к исполняемому файлу Chromium на машине воркера. |
+| `VISUAL_QA_ARTIFACTS_DIR` | Нет | Удаление после проверки | Существующий абсолютный каталог архива снимков вне репозитория. |
 | `VISUAL_REGRESSION_COMMAND` | Нет | Не задано | Необязательный command-based visual regression gate. Воркер не предполагает наличие Playwright или конкретного frontend stack. |
 | `VISUAL_REGRESSION_ARTIFACTS_DIR` | Нет | Не задано | Необязательный artifact path, включаемый в validation summaries и MR notes, когда visual regression gate настроен. |
 | `MAX_FIX_ATTEMPTS` | Да | Не задано | Положительное целое число. Выберите, сколько automated fix attempts воркер может выполнить для одной задачи. |
@@ -224,7 +228,7 @@ GITLAB_PREFLIGHT_SOURCE_BRANCH=preflight/worker-check
 Перед публикацией или обновлением merge request воркер сначала проверяет, что в целевом репозитории есть изменения. Затем он запускает quality gates в таком fail-fast порядке:
 
 ```text
-typecheck -> lint -> tests -> build -> security_scan -> sast -> coverage -> visual_regression
+typecheck -> lint -> tests -> build -> security_scan -> sast -> coverage -> visual_regression -> visual_qa
 ```
 
 `LINT_COMMAND` и `TEST_COMMAND` сохраняют значения по умолчанию. Остальные gates пропускаются, если соответствующая command environment variable не задана. Любой configured gate с ненулевым exit блокирует publish и передает gate command, stdout и stderr обратно в Codex fix prompt.
