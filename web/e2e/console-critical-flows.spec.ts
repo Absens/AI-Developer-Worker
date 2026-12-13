@@ -325,6 +325,8 @@ test.describe.serial('task tracker console production flows', () => {
     await expect(page.getByLabel('Название *')).toBeVisible();
     await page.getByTestId('nav-queue').focus();
     await page.keyboard.press('Tab');
+    await expect(page.getByTestId('nav-command-center')).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(page.getByTestId('nav-create')).toBeFocused();
 
     const contrast = await page.locator('.console-title').evaluate((element) => {
@@ -481,6 +483,7 @@ test('keeps strategy results and created goals scoped to the selected repository
   const selectRepository = async (label: string, id: string) => {
     await repository.click();
     await page.getByRole('option', { name: label, exact: true }).click();
+    await expect(page.getByRole('option', { name: label, exact: true })).toBeHidden();
     await expect(page).toHaveURL(new RegExp(`repositoryName=${id}`));
   };
   const expectBetaResult = async () => {
