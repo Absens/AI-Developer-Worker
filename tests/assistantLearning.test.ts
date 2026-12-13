@@ -1,3 +1,5 @@
+import { engineeringMemory } from "../src/domain/engineeringMemory.js";
+import type { ValidationResult } from "../src/models/types.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -102,5 +104,65 @@ describe("assistant learning", () => {
     await expect(command("/remember web-app Test")).rejects.toThrow();
     expect(await readFile(file, "utf8")).toBe("broken");
     expect((await memory.validateAll()).valid).toBe(false);
+  });
+});
+
+describe("engineering memory", () => {
+  const sha = "a".repeat(40);
+  const scope = { repositoryName: "Web App", issueKey: "DEV-1", taskType: "frontend_ui_fix" as const, promptProfileId: "web" };
+  const lessons = {
+    architecture: "Сохраняй денежные значения в целых копейках.",
+    repair: "Проверяй округление до сериализации суммы.",
+    review: "Добавь проверку отрицательных сумм.",
+  };
+  const validation = (status: "failed" | "passed"): ValidationResult => ({
+    changed: true, lintPassed: true, testsPassed: status === "passed", diagnostic: "",
+    gates: [{ id: "tests", label: "tests", command: "test", status, diagnostic: "TOKEN=private-value" }],
+  });
+
+  it("persists scoped advice, survives a restart and respects approval and revocation", async () => {
+    const recorder = engineeringMemory(memory, { warn: vi.fn() }, scope)!;
+    recorder.observe(validation("failed"));
+    recorder.observe(validation("passed"));
+    expect(recorder.prompt()).toContain("recovered");
+    expect(recorder.prompt()).not.toContain("private-value");
+    await recorder.save(sha, true, true, lessons);
+    await recorder.save(sha, true, true, { ...lessons, repair: "Повторная попытка" });
+    const decisions = await new AssistantLearning(store()).scan("Web App", new Date());
+    expect(decisions).toHaveLength(3);
+    expect((await prompt()).promptRules).toEqual([]);
+    const repair = decisions.find(d => d.rule.instruction === lessons.repair)!.rule;
+    expect(decisions.find(d => d.rule.id === repair.id)?.evidence).toEqual({
+      commit: sha, issueKey: "DEV-1", kind: "repair", recoveredGates: ["tests"],
+    });
+    expect(await command("/lessons web-app")).toContain(sha.slice(0, 10));
+    await command("/approve_rule web-app " + repair.id);
+    expect(formatPromptContextBundle(await prompt())).toContain(lessons.repair);
+    expect((await prompt("other")).promptRules).toEqual([]);
+    expect(await store().loadPromptRules("api")).toEqual([]);
+    await command("/revoke_rule web-app " + repair.id);
+    await recorder.save("b".repeat(40), true, true, lessons);
+    expect((await prompt()).promptRules).toEqual([]);
+    expect(await learning.scan("Web App", new Date())).toHaveLength(2);
+    expect((await store().validateAll()).issues).toEqual([]);
+  });
+
+  it("discards secrets and unsupported claims and keeps only review advice for a blocked commit", async () => {
+    const recorder = engineeringMemory(memory, { warn: vi.fn() }, scope)!;
+    recorder.observe(validation("failed"));
+    await recorder.save(sha, true, false, { ...lessons, architecture: "TOKEN=private-value" });
+    expect(await learning.scan("Web App", new Date())).toEqual([]);
+    await recorder.save(sha, false, true, lessons);
+    const entries = await learning.scan("Web App", new Date());
+    expect(entries.map(e => e.rule.instruction)).toEqual([lessons.review]);
+    expect(await readFile(join(dir, "repositories/web-app/learning.json"), "utf8")).not.toContain("private-value");
+  });
+
+  it("does not turn a storage failure into a second push or expose its details", async () => {
+    const warn = vi.fn();
+    vi.spyOn(memory, "updateLearning").mockRejectedValueOnce(new Error("secret"));
+    await engineeringMemory(memory, { warn }, scope)!.save(sha, true, false, lessons);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("secret");
   });
 });

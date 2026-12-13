@@ -1,3 +1,4 @@
+import { engineeringMemory, type EngineeringMemory } from "./engineeringMemory.js";
 import { runTeamImplementation } from "./teamOrchestrator.js";
 import type { QaSession } from "./qaScenarios.js";
 import { reviewAndPush } from "./independentReviewer.js";
@@ -1125,7 +1126,14 @@ export class WorkerOrchestrator {
 
     this.markStage(issue, "validation");
     const qaSession: QaSession = {};
+    const memory = this.config.memory?.enabled
+      ? engineeringMemory(this.memoryStore, this.logger, {
+          repositoryName: this.repositoryName(), issueKey: issue.key,
+          taskType: analysisDecision?.taskType ?? promptProfile.taskType, promptProfileId: promptProfile.id,
+        })
+      : undefined;
     let validation = await this.validateRepositoryState(issue, qaSession);
+    memory?.observe(validation);
     if (!validation.changed) {
       await this.recordFailureMemory({
         issue,
@@ -1193,6 +1201,7 @@ export class WorkerOrchestrator {
       }
 
       validation = await this.validateRepositoryState(issue, qaSession);
+      memory?.observe(validation);
     }
 
     if (!isValidationSuccessful(validation)) {
@@ -1224,7 +1233,7 @@ export class WorkerOrchestrator {
     activeThreadId = selfReview.activeThreadId ?? activeThreadId;
 
     this.markStage(issue, "publish");
-    await this.publish(issue, branch, existingMr, validation, implementationSummary);
+    await this.publish(issue, branch, existingMr, validation, implementationSummary, memory);
     return "processed";
   }
 
@@ -1316,7 +1325,15 @@ export class WorkerOrchestrator {
 
     this.markStage(issue, "validation");
     const qaSession: QaSession = {};
+    const memory = this.config.memory?.enabled
+      ? engineeringMemory(this.memoryStore, this.logger, {
+          repositoryName: this.repositoryName(), issueKey: issue.key,
+          taskType: analysisDecision?.taskType ?? promptProfile.taskType, promptProfileId: promptProfile.id,
+          discussions: pendingDiscussions,
+        })
+      : undefined;
     let validation = await this.validateRepositoryState(issue, qaSession);
+    memory?.observe(validation);
     let attempt = 0;
     while (!isValidationSuccessful(validation) && attempt < this.config.maxReviewFixAttempts) {
       attempt += 1;
@@ -1376,6 +1393,7 @@ export class WorkerOrchestrator {
       }
 
       validation = await this.validateRepositoryState(issue, qaSession);
+      memory?.observe(validation);
     }
 
     if (!isValidationSuccessful(validation)) {
@@ -1408,7 +1426,7 @@ export class WorkerOrchestrator {
       );
     }
 
-    await this.pushReviewed(issue, checkedOutBranch);
+    await this.pushReviewed(issue, checkedOutBranch, memory);
 
     const validationSummary = this.formatValidationSummary(validation);
     const replyBody = formatReviewReplyBody(headAfter, validationSummary);
@@ -2579,8 +2597,9 @@ export class WorkerOrchestrator {
       .join("\n");
   }
 
-  private async pushReviewed(issue: TrackerIssue, branch: string) {
+  private async pushReviewed(issue: TrackerIssue, branch: string, memory?: EngineeringMemory) {
     await reviewAndPush({
+      memory,
       config: this.config, git: this.git, codex: this.codex, issue, branch,
       record: (_report, message) => this.tracker.addComment(issue.key, message),
     });
@@ -2592,6 +2611,7 @@ export class WorkerOrchestrator {
     existingMr: MergeRequestInfo | null,
     validation: ValidationResult,
     implementationSummary?: string,
+    memory?: EngineeringMemory,
   ): Promise<void> {
     this.telemetry.recordEvent({
       workerId: this.config.workerId,
@@ -2613,7 +2633,7 @@ export class WorkerOrchestrator {
       );
     }
 
-    await this.pushReviewed(issue, branch);
+    await this.pushReviewed(issue, branch, memory);
     const changedFiles = await this.git.getChangedFilesFromBase();
 
     let mergeRequest = existingMr ?? (await this.gitlab.findOpenMergeRequestByBranch(branch));

@@ -1,3 +1,4 @@
+import { engineeringMemory, type EngineeringMemory } from "./engineeringMemory.js";
 import { runTeamImplementation } from "./teamOrchestrator.js";
 import { proposeQaDefects } from "./qaDefects.js";
 import type { QaSession } from "./qaScenarios.js";
@@ -1013,7 +1014,14 @@ export class InternalWorkerOrchestrator {
     await this.taskTracker.setStatus(task.id, "validating", "Internal task validation started.");
     await this.workflow.recordTaskStep(task.id, { kind: "validate", status: "running" });
     const qaSession: QaSession = {};
+    const memory = context.config.memory?.enabled
+      ? engineeringMemory(this.memoryStore, this.logger, {
+          repositoryName: context.profile.name, issueKey: issue.key,
+          taskType: analysisDecision?.taskType ?? promptProfile.taskType, promptProfileId: promptProfile.id,
+        })
+      : undefined;
     let validation = await this.validateRepositoryState(context, task, qaSession);
+    memory?.observe(validation);
     if (!validation.changed) {
       await this.recordFailureMemory(context, {
         issue,
@@ -1081,6 +1089,7 @@ export class InternalWorkerOrchestrator {
       });
       await this.taskTracker.setStatus(task.id, "validating", "Re-running validation after fix.");
       validation = await this.validateRepositoryState(context, task, qaSession);
+      memory?.observe(validation);
     }
 
     if (!isValidationSuccessful(validation)) {
@@ -1110,7 +1119,7 @@ export class InternalWorkerOrchestrator {
       outputSummary: this.formatValidationSummary(validation),
     });
     await this.workflow.recordTaskStep(task.id, { kind: "publish", status: "running" });
-    await this.publish(context, task.id, issue, branch, existingMr, validation, implementationSummary);
+    await this.publish(context, task.id, issue, branch, existingMr, validation, implementationSummary, memory);
     await this.workflow.recordTaskStep(task.id, { kind: "publish", status: "done" });
     return "processed";
   }
@@ -1208,7 +1217,15 @@ export class InternalWorkerOrchestrator {
       await this.taskTracker.setStatus(task.id, "validating", "Internal review fix validation started.");
       await this.workflow.recordTaskStep(task.id, { kind: "validate", status: "running" });
       const qaSession: QaSession = {};
+      const memory = context.config.memory?.enabled
+        ? engineeringMemory(this.memoryStore, this.logger, {
+            repositoryName: context.profile.name, issueKey: issue.key,
+            taskType: analysisDecision?.taskType ?? promptProfile.taskType, promptProfileId: promptProfile.id,
+            discussions: pendingDiscussions,
+          })
+        : undefined;
       let validation = await this.validateRepositoryState(context, task, qaSession);
+      memory?.observe(validation);
       let attempt = 0;
       while (!isValidationSuccessful(validation) && attempt < context.config.maxReviewFixAttempts) {
         attempt += 1;
@@ -1253,6 +1270,7 @@ export class InternalWorkerOrchestrator {
         }
         await this.taskTracker.setStatus(task.id, "validating", "Re-running validation after review fix.");
         validation = await this.validateRepositoryState(context, task, qaSession);
+        memory?.observe(validation);
       }
 
       if (!isValidationSuccessful(validation)) {
@@ -1301,7 +1319,7 @@ export class InternalWorkerOrchestrator {
         );
       }
 
-      await this.pushReviewed(context, task.id, issue, checkedOutBranch);
+      await this.pushReviewed(context, task.id, issue, checkedOutBranch, memory);
       const validationSummary = this.formatValidationSummary(validation);
       const replyBody = formatReviewReplyBody(headAfter, validationSummary);
       for (const discussion of pendingDiscussions) {
@@ -1725,9 +1743,10 @@ export class InternalWorkerOrchestrator {
     return validation;
   }
 
-  private async pushReviewed(context: InternalExecutionContext, taskId: string, issue: TrackerIssue, branch: string) {
+  private async pushReviewed(context: InternalExecutionContext, taskId: string, issue: TrackerIssue, branch: string, memory?: EngineeringMemory) {
     const task = context.config.independentReviewerEnabled || context.config.teamModeEnabled ? await this.taskTracker.getTask(taskId) : undefined;
     await reviewAndPush({
+      memory,
       config: context.config, git: context.git, codex: context.codex, branch,
       issue: task ?? issue, acceptanceCriteria: task?.acceptanceCriteria,
       assertLease: () => this.assertExecutionLease(taskId),
@@ -1745,6 +1764,7 @@ export class InternalWorkerOrchestrator {
     existingMr: MergeRequestInfo | null,
     validation: ValidationResult,
     implementationSummary?: string,
+    memory?: EngineeringMemory,
   ): Promise<void> {
     await this.assertExecutionLease(taskId);
     await this.recordWorkflowEvent(context, taskId, {
@@ -1760,7 +1780,7 @@ export class InternalWorkerOrchestrator {
         buildCommitMessage({ issue, changedFiles, summary: implementationSummary }),
       );
     }
-    await this.pushReviewed(context, taskId, issue, branch);
+    await this.pushReviewed(context, taskId, issue, branch, memory);
     const changedFiles = await context.git.getChangedFilesFromBase();
     let mergeRequest = existingMr ?? (await context.gitlab.findOpenMergeRequestByBranch(branch));
     const outcome: "created" | "reused" = mergeRequest ? "reused" : "created";
