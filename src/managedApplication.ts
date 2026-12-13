@@ -45,6 +45,7 @@ const managedProfile = (id: string, active: ActiveProject, repoPath: string): Re
     coverageCommand: definition.coverageCommand,
     visualQaDir: definition.visualQaDir,
     visualQaPath: definition.visualQaPath,
+    qaScenariosEnabled: definition.qaScenariosEnabled,
     visualRegressionCommand: definition.visualRegressionCommand,
     coverageReportFile: definition.coverageReportFile,
     minCoveragePercent: definition.minCoveragePercent,

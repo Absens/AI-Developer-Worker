@@ -1,3 +1,4 @@
+import type { QaSession } from "./qaScenarios.js";
 import { reviewAndPush } from "./independentReviewer.js";
 import type {
   AppConfig,
@@ -1110,7 +1111,8 @@ export class WorkerOrchestrator {
     }
 
     this.markStage(issue, "validation");
-    let validation = await this.validateRepositoryState(issue);
+    const qaSession: QaSession = {};
+    let validation = await this.validateRepositoryState(issue, qaSession);
     if (!validation.changed) {
       await this.recordFailureMemory({
         issue,
@@ -1177,7 +1179,7 @@ export class WorkerOrchestrator {
         });
       }
 
-      validation = await this.validateRepositoryState(issue);
+      validation = await this.validateRepositoryState(issue, qaSession);
     }
 
     if (!isValidationSuccessful(validation)) {
@@ -1192,7 +1194,7 @@ export class WorkerOrchestrator {
     }
 
     const selfReview = await this.runSelfReviewGate({
-      issue,
+      qaSession, issue,
       validation,
       implementationSummary,
       activeThreadId,
@@ -1300,7 +1302,8 @@ export class WorkerOrchestrator {
     }
 
     this.markStage(issue, "validation");
-    let validation = await this.validateRepositoryState(issue);
+    const qaSession: QaSession = {};
+    let validation = await this.validateRepositoryState(issue, qaSession);
     let attempt = 0;
     while (!isValidationSuccessful(validation) && attempt < this.config.maxReviewFixAttempts) {
       attempt += 1;
@@ -1359,7 +1362,7 @@ export class WorkerOrchestrator {
         });
       }
 
-      validation = await this.validateRepositoryState(issue);
+      validation = await this.validateRepositoryState(issue, qaSession);
     }
 
     if (!isValidationSuccessful(validation)) {
@@ -2363,6 +2366,7 @@ export class WorkerOrchestrator {
   }
 
   private async runSelfReviewGate(input: {
+    qaSession: QaSession;
     issue: TrackerIssue;
     validation: ValidationResult;
     implementationSummary?: string;
@@ -2496,7 +2500,7 @@ export class WorkerOrchestrator {
       }
 
       this.markStage(input.issue, "validation");
-      validation = await this.validateRepositoryState(input.issue);
+      validation = await this.validateRepositoryState(input.issue, input.qaSession);
       if (!isValidationSuccessful(validation)) {
         await this.recordFailureMemory({
           issue: input.issue,
@@ -2510,7 +2514,7 @@ export class WorkerOrchestrator {
     }
   }
 
-  private async validateRepositoryState(issue: TrackerIssue): Promise<ValidationResult> {
+  private async validateRepositoryState(issue: TrackerIssue, qaSession: QaSession): Promise<ValidationResult> {
     this.telemetry.recordEvent({
       workerId: this.config.workerId,
       repositoryName: this.repositoryName(),
@@ -2531,7 +2535,7 @@ export class WorkerOrchestrator {
     }
 
     const gates = await runQualityGates(this.config, {
-      codex: this.codex, task: issue,
+      codex: this.codex, task: issue, qaSession,
       cwd: this.config.repoPath,
       logger: this.logger,
     });

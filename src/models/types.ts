@@ -567,6 +567,7 @@ export interface AppConfig {
   coverageReportWorkspaceOnly?: boolean;
   visualQaDir?: string;
   visualQaPath?: string;
+  qaScenariosEnabled?: boolean;
   visualRegressionCommand?: string;
   visualRegressionArtifactsDir?: string;
   runOnce: boolean;
@@ -664,6 +665,7 @@ export interface RepositoryProfile {
   coverageReportFile?: string;
   visualQaDir?: string;
   visualQaPath?: string;
+  qaScenariosEnabled?: boolean;
   visualRegressionCommand?: string;
   visualRegressionArtifactsDir?: string;
   gitRepositoryUrl?: string;
