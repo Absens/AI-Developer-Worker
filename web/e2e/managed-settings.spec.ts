@@ -216,6 +216,8 @@ test('round-trips optional project checks and clears dependent settings', async 
   await field('sastCommand').fill('npm run static-check');
   await field('visualQaDir').fill('dist/browser');
   await field('visualQaPath').fill('/catalog');
+  await field('economyModel').fill('small-model');
+  await field('tokenBudget').fill('40000');
   await field('teamModeEnabled').check();
   await field('qaScenariosEnabled').check();
   await field('visualRegressionCommand').fill('npm run visual-check');
@@ -239,7 +241,7 @@ test('round-trips optional project checks and clears dependent settings', async 
       ...definition,
       securityScanCommand: 'npm run security-check',
       sastCommand: 'npm run static-check',
-      visualRegressionCommand: 'npm run visual-check', visualQaDir: 'dist/browser', visualQaPath: '/catalog', qaScenariosEnabled: true, teamModeEnabled: true,
+      visualRegressionCommand: 'npm run visual-check', visualQaDir: 'dist/browser', visualQaPath: '/catalog', qaScenariosEnabled: true, teamModeEnabled: true, economyModel: 'small-model', tokenBudget: 40000,
       coverageCommand: 'npm run coverage',
       coverageReportFile: 'coverage/coverage-summary.json',
       minCoveragePercent: 92.5,
@@ -255,6 +257,8 @@ test('round-trips optional project checks and clears dependent settings', async 
   await expect(field('minCoveragePercent')).toHaveValue('92.5');
   await expect(field('maxReviewFixAttempts')).toHaveValue('0');
   await expect(field('visualQaPath')).toHaveValue('/catalog');
+  await expect(field('economyModel')).toHaveValue('small-model');
+  await expect(field('tokenBudget')).toHaveValue('40000');
   await expect(field('teamModeEnabled')).toBeChecked();
   await expect(field('qaScenariosEnabled')).toBeChecked();
   await field('visualQaDir').fill('');

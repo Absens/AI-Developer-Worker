@@ -324,6 +324,8 @@ export interface TelegramAssistantConfig {
 export type CodexOutputSchema = Record<string, unknown>;
 
 export interface CodexRunOptions {
+  agent?: string;
+  model?: string;
   imagePaths?: string[];
   sandbox?: CodexSandbox;
   outputSchema?: CodexOutputSchema;
@@ -567,6 +569,8 @@ export interface AppConfig {
   coverageReportWorkspaceOnly?: boolean;
   visualQaDir?: string;
   visualQaPath?: string;
+  economyModel?: string;
+  tokenBudget?: number;
   teamModeEnabled?: boolean;
   qaScenariosEnabled?: boolean;
   visualRegressionCommand?: string;
@@ -666,6 +670,8 @@ export interface RepositoryProfile {
   coverageReportFile?: string;
   visualQaDir?: string;
   visualQaPath?: string;
+  economyModel?: string;
+  tokenBudget?: number;
   teamModeEnabled?: boolean;
   qaScenariosEnabled?: boolean;
   visualRegressionCommand?: string;
@@ -1039,7 +1045,14 @@ export interface GitLabService {
   }): Promise<MergeRequestInfo>;
 }
 
+export interface TokenUsage {
+  input: number;
+  cachedInput: number;
+  output: number;
+}
+
 export interface CodexExecution {
+  usage?: TokenUsage;
   process: ProcessResult;
   finalMessage?: string;
   threadId?: string;

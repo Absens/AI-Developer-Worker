@@ -2410,6 +2410,9 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env, options: { allo
     ...(env.COVERAGE_REPORT_FILE?.trim()
       ? { coverageReportFile: env.COVERAGE_REPORT_FILE.trim() }
       : {}),
+    economyModel: env.CODEX_ECONOMY_MODEL?.trim() || undefined,
+    tokenBudget: env.CODEX_TOKEN_BUDGET?.trim()
+      ? parseStrictPositiveIntAtMost(env.CODEX_TOKEN_BUDGET, "CODEX_TOKEN_BUDGET", 1_000_000_000) : undefined,
     teamModeEnabled: parseBooleanFlag(env.TEAM_MODE_ENABLED, "TEAM_MODE_ENABLED", false),
     ...visualQaSettings(env.VISUAL_QA_DIR, env.VISUAL_QA_PATH, parseBooleanFlag(env.QA_SCENARIOS_ENABLED, "QA_SCENARIOS_ENABLED", false)),
     ...(env.VISUAL_REGRESSION_COMMAND?.trim()
@@ -2624,6 +2627,8 @@ const buildSingleRepositoryFleetConfig = (
       ...(config.coverageReportFile
         ? { coverageReportFile: config.coverageReportFile }
         : {}),
+      economyModel: config.economyModel,
+      tokenBudget: config.tokenBudget,
       teamModeEnabled: config.teamModeEnabled,
       ...visualQaSettings(config.visualQaDir, config.visualQaPath, config.qaScenariosEnabled),
       ...(config.visualRegressionCommand
@@ -2814,6 +2819,9 @@ const parseRepositoryProfile = (
     ...(optionalProfileString(raw, "coverageReportFile", path)
       ? { coverageReportFile: optionalProfileString(raw, "coverageReportFile", path) }
       : {}),
+    economyModel: optionalProfileString(raw, "economyModel", path),
+    tokenBudget: raw.tokenBudget == null ? undefined
+      : optionalPositiveIntAtMost(raw.tokenBudget, `${path}.tokenBudget`, 1, 1_000_000_000),
     teamModeEnabled: optionalBoolean(raw.teamModeEnabled, `${path}.teamModeEnabled`, false),
     ...visualQaSettings(optionalProfileString(raw, "visualQaDir", path), optionalProfileString(raw, "visualQaPath", path),
       optionalBoolean(raw.qaScenariosEnabled, `${path}.qaScenariosEnabled`, false)),
@@ -3349,6 +3357,8 @@ export const buildRepositoryRuntimeConfig = (
   ...(repository.coverageReportFile
     ? { coverageReportFile: repository.coverageReportFile }
     : {}),
+  economyModel: repository.economyModel,
+  tokenBudget: repository.tokenBudget,
   teamModeEnabled: repository.teamModeEnabled,
   ...visualQaSettings(repository.visualQaDir, repository.visualQaPath, repository.qaScenariosEnabled),
   ...(repository.visualRegressionCommand

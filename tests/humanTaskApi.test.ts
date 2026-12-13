@@ -1,3 +1,9 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseMemoryConfig } from "../src/config.js";
+import { FileMemoryStore } from "../src/domain/memoryStore.js";
+import { AssistantLearning } from "../src/domain/telegramAssistant/learning.js";
 import type { AddressInfo } from "node:net";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -63,6 +69,7 @@ const createServer = async (
   tracker: InMemoryTaskTrackerClient | undefined | null = new InMemoryTaskTrackerClient(),
   taskTrackerUiOverrides: Partial<TaskTrackerUiConfig> = {},
   projectManager?: ProjectManagerApiDependencies,
+  memory?: FileMemoryStore,
 ) => {
   const config = {
     ...defaultObservabilityConfig(),
@@ -90,6 +97,7 @@ const createServer = async (
     state,
     readiness: () => ({ ready: true, reason: "ready" }),
     repositories: () => ["developer"],
+    memory: () => memory,
     ...(tracker ? { taskTracker: tracker } : {}),
     ...(projectManager ? { projectManager } : {}),
   });
@@ -2128,4 +2136,53 @@ describe("abandoned execution recovery authorization", () => {
     expect(recovered.status).toBe(200);
     expect((await tracker.getTask(task.id)).status).toBe("ready");
   });
+});
+
+it("limits command center data to the selected project and checks operator rights and task state", async () => {
+  const tracker = new InMemoryTaskTrackerClient();
+  const { baseUrl } = await createServer(tracker);
+  const { id } = await tracker.createTask(baseTaskInput());
+  await tracker.createTask(baseTaskInput({ repositoryName: "other", repoPathKey: "other" }));
+  const event = { source: "worker_agent" as const, kind: "agent_usage",
+    payload: { agent: "qa/ui", model: "test", status: "completed", usage: {input: 8, cachedInput: 2, output: 4}, raw: "not-shared" } };
+  await tracker.appendEvent(id, event);
+  await tracker.appendEvent(id, { ...event, createdAt: "2020-01-01T00:00:00Z" });
+  const view = await requestJson(baseUrl, "/api/command-center?days=1&repository=developer", { headers: viewerHeaders });
+  expect(view.status).toBe(200);
+  expect(view.body.tasks).toHaveLength(1);
+  expect(view.body.usage).toMatchObject([{ calls: 1, input: 8, cached: 2, output: 4, completed: 1 }]);
+  expect(JSON.stringify(view.body)).not.toContain("not-shared");
+  const post = (headers: Record<string,string>, action = "priority") => requestJson(baseUrl, "/api/command-center/control", {
+    method: "POST", headers, body: JSON.stringify({id, status: "ready", action, value: "high"}),
+  });
+  expect((await post(viewerHeaders)).status).toBe(403);
+  expect((await post({...operatorHeaders, "sec-fetch-site":"cross-site"})).status).toBe(403);
+  expect((await post(operatorHeaders)).status).toBe(200);
+  expect((await tracker.getTask(id)).priority).toBe("high");
+  expect((await post(operatorHeaders, "instruction")).status).toBe(200);
+  expect((await tracker.getTask(id)).comments.at(-1)?.body).toBe("high");
+  await tracker.setStatus(id, "blocked");
+  expect((await post(operatorHeaders)).status).toBe(409);
+  expect((await requestJson(baseUrl, "/api/command-center/lessons?repository=developer", {headers:operatorHeaders})).status).toBe(403);
+});
+
+it("allows only project-scoped transitions of memory proposals by admins", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "console-memory-"));
+  try {
+    const store = new FileMemoryStore(parseMemoryConfig({ MEMORY_ENABLED: "true", MEMORY_DIR: dir }));
+    await new AssistantLearning(store).command("/remember developer Проверяй округление.", ["developer"], 42, 1);
+    const { baseUrl } = await createServer(undefined, {}, undefined, store);
+    const headers = { ...operatorHeaders, "x-task-tracker-role": "admin" };
+    const path = "/api/command-center/lessons?repository=developer";
+    const view = await requestJson(baseUrl, path, { headers });
+    expect(view.status).toBe(200);
+    const id = view.body.rules[0].id;
+    const decide = (action: string) => requestJson(baseUrl, path, { headers, method: "POST", body: JSON.stringify({id, action}) });
+    expect((await decide("approve")).status).toBe(200);
+    expect(await store.loadPromptRules("developer")).toHaveLength(1);
+    expect((await decide("reject")).status).toBe(409);
+    expect((await decide("revoke")).status).toBe(200);
+    expect(await store.loadPromptRules("developer")).toEqual([]);
+    expect((await requestJson(baseUrl, path + "-other", {headers})).status).toBe(400);
+  } finally { await rm(dir, {recursive:true,force:true}); }
 });

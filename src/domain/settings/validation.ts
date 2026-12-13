@@ -29,11 +29,11 @@ export const validateDefinition = (input: unknown): ProjectDefinition => {
   const body = object(input);
   const optionalStrings = [
     "buildCommand", "typeCheckCommand", "securityScanCommand", "sastCommand", "coverageCommand",
-    "coverageReportFile", "visualRegressionCommand", "visualQaDir", "visualQaPath", "model",
+    "coverageReportFile", "visualRegressionCommand", "visualQaDir", "visualQaPath", "model", "economyModel",
   ] as const;
   const fields = [
     "name", "connectionId", "gitlabProjectId", "baseBranch", "testCommand", "lintCommand",
-    "timeoutSeconds", "maxFixAttempts", "maxReviewFixAttempts", "minCoveragePercent", "teamModeEnabled", "qaScenariosEnabled", ...optionalStrings,
+    "timeoutSeconds", "maxFixAttempts", "maxReviewFixAttempts", "minCoveragePercent", "tokenBudget", "teamModeEnabled", "qaScenariosEnabled", ...optionalStrings,
   ];
   if (Object.keys(body).some(key => !fields.includes(key))) throw new SettingsError(400, "Неизвестные поля настроек проекта.");
   const baseBranch = string(body.baseBranch, "baseBranch");
@@ -57,9 +57,10 @@ export const validateDefinition = (input: unknown): ProjectDefinition => {
   for (const key of optionalStrings) {
     const value = body[key];
     if (value === undefined || (typeof value === "string" && !value.trim())) continue;
-    result[key] = string(value, key, key === "model" ? 120 : 4000);
+    result[key] = string(value, key, key === "model" || key === "economyModel" ? 120 : 4000);
   }
 
+  if (body.tokenBudget != null) result.tokenBudget = boundedInt(body.tokenBudget, 1, 1_000_000_000);
   if (body.teamModeEnabled !== undefined) {
     if (typeof body.teamModeEnabled !== "boolean") throw new SettingsError(400, "Проверьте флаг командного режима.");
     result.teamModeEnabled = body.teamModeEnabled;

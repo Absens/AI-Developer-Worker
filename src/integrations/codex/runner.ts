@@ -1,3 +1,4 @@
+import { meterAgent } from "../../domain/agentBudget.js";
 import type {
   AppConfig,
   ClarificationQuestion,
@@ -9,6 +10,7 @@ import type {
   CodexRunObserver,
   CodexRunOptions,
   CodexSandbox,
+  TokenUsage,
 } from "../../models/types.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -100,6 +102,8 @@ interface CodexEvent {
 }
 
 interface CodexJsonlState {
+  usage?: TokenUsage;
+  incomplete?: boolean;
   threadId?: string;
   errors: string[];
   stdoutRemainder: string;
@@ -456,6 +460,22 @@ const summarizeEvent = (
   };
 };
 
+const count = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+export function addTurnUsage(previous: TokenUsage | undefined, usage?: Record<string, unknown>): TokenUsage | undefined {
+  const input = usage?.input_tokens;
+  const output = usage?.output_tokens;
+  const cached = usage?.cached_input_tokens === undefined ? 0 : usage.cached_input_tokens;
+  if (!count(input) || !count(output) || !count(cached) || cached > input) return undefined;
+  const total = {
+    input: (previous?.input ?? 0) + input,
+    cachedInput: (previous?.cachedInput ?? 0) + cached,
+    output: (previous?.output ?? 0) + output,
+  };
+  return count(total.input + total.output) ? total : undefined;
+}
+
 const logParsedStdoutEvent = (
   event: CodexEvent,
   state: CodexJsonlState,
@@ -464,6 +484,11 @@ const logParsedStdoutEvent = (
   includeRawEvents: boolean,
   observer?: CodexRunObserver,
 ): void => {
+  if (event.type === "turn.completed") {
+    const usage = addTurnUsage(state.usage, event.usage);
+    if (!usage) state.incomplete = true;
+    else state.usage = usage;
+  }
   if (event.type === "thread.started" && typeof event.thread_id === "string") {
     state.threadId = event.thread_id;
   }
@@ -503,6 +528,7 @@ const processStdoutLine = (
     const event = JSON.parse(line) as CodexEvent;
     logParsedStdoutEvent(event, state, logger, mode, includeRawEvents, observer);
   } catch {
+    state.incomplete = true;
     const message = truncateForDiagnostic(`Failed to parse Codex JSONL event: ${line}`);
     state.errors.push(message);
     logger.warn("Failed to parse Codex JSONL event.", {
@@ -556,6 +582,19 @@ const flushRemainders = (
   state.stderrRemainder = "";
 };
 
+interface CommandInput {
+  agent?: string;
+  model?: string;
+  prompt: string;
+  mode: CodexRunnerMode;
+  threadId?: string;
+  observer?: CodexRunObserver;
+  imagePaths: string[];
+  sandbox?: CodexSandbox;
+  review?: { baseBranch: string; title?: string };
+  outputSchema?: CodexOutputSchema;
+}
+
 export class CliCodexRunner implements CodexRunner {
   constructor(
     private readonly config: AppConfig,
@@ -577,6 +616,8 @@ export class CliCodexRunner implements CodexRunner {
     return this.run({
       prompt,
       mode: "new",
+      agent: options.agent,
+      model: options.model,
       observer,
       imagePaths: options.imagePaths ?? [],
       sandbox: options.sandbox,
@@ -637,6 +678,7 @@ export class CliCodexRunner implements CodexRunner {
   private buildBaseArgs(
     lastMessagePath: string,
     sandboxOverride?: CodexSandbox,
+    model = this.config.codexModel,
     outputSchemaPath?: string,
   ): string[] {
     const args = [
@@ -651,8 +693,8 @@ export class CliCodexRunner implements CodexRunner {
       this.config.codexSandbox,
     ];
 
-    if (this.config.codexModel) {
-      args.push("--model", this.config.codexModel);
+    if (model) {
+      args.push("--model", model);
     }
     if (this.config.codexProfile) {
       args.push("--profile", this.config.codexProfile);
@@ -698,16 +740,11 @@ export class CliCodexRunner implements CodexRunner {
     return args;
   }
 
-  private async run(input: {
-    prompt: string;
-    mode: CodexRunnerMode;
-    threadId?: string;
-    observer?: CodexRunObserver;
-    imagePaths: string[];
-    sandbox?: CodexSandbox;
-    review?: { baseBranch: string; title?: string };
-    outputSchema?: CodexOutputSchema;
-  }): Promise<CodexExecution> {
+  private run(input: CommandInput): Promise<CodexExecution> {
+    return meterAgent(input.agent, input.model ?? this.config.codexModel, () => this.execute(input));
+  }
+
+  private async execute(input: CommandInput): Promise<CodexExecution> {
     const tempDir = await mkdtemp(join(tmpdir(), "codex-runner-"));
     const lastMessagePath = join(tempDir, "last-message.txt");
     const outputSchemaPath = await writeOutputSchemaFile(tempDir, input.outputSchema);
@@ -737,7 +774,7 @@ export class CliCodexRunner implements CodexRunner {
       const args =
         input.mode === "review" && input.review
           ? this.buildReviewArgs(lastMessagePath, input.review, outputSchemaPath)
-          : this.buildBaseArgs(lastMessagePath, input.sandbox, outputSchemaPath);
+          : this.buildBaseArgs(lastMessagePath, input.sandbox, input.model, outputSchemaPath);
       const codexCliArgs = input.sandbox
         ? withoutSandboxArgs(this.config.codexCliArgs)
         : this.config.codexCliArgs;
@@ -832,6 +869,7 @@ export class CliCodexRunner implements CodexRunner {
           ...process,
           stderr: truncateForDiagnostic(returnedStderr),
         },
+        ...(!jsonlState.incomplete && jsonlState.usage ? { usage: jsonlState.usage } : {}),
         ...(finalMessage ? { finalMessage } : {}),
         ...(jsonlState.threadId ? { threadId: jsonlState.threadId } : {}),
         ...(clarification

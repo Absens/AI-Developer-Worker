@@ -87,7 +87,7 @@ async function generate(controls: string, options: VisualQaOptions): Promise<Sce
     "Use Russian titles. Keep all strings within 160 characters. If impossible return zero cases.",
     JSON.stringify({ title: options.task?.title, description: options.task?.description, criteria: options.task?.acceptanceCriteria }),
     controls,
-  ].join("\n"), undefined, { sandbox: "read-only", outputSchema: schema });
+  ].join("\n"), undefined, { agent: "qa-scenarios", sandbox: "read-only", outputSchema: schema });
   if (result.process.exitCode !== 0 || result.process.timedOut || result.question || result.clarification) throw new Error();
   return parseQaPlan(result.finalMessage ?? "");
 }

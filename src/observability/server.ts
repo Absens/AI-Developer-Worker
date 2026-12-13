@@ -29,6 +29,7 @@ export interface TelegramWebhookRoute {
 }
 
 interface ObservabilityServerInput {
+  memory?: () => import("../domain/memoryStore.js").FileMemoryStore | undefined;
   settings?: ManagedSettingsService;
   config: ObservabilityConfig;
   metrics: MetricsRegistry;
@@ -219,6 +220,7 @@ export class ObservabilityHttpServer {
       taskTracker: input.taskTracker,
       projectManager: input.projectManager,
       settings: input.settings,
+      memory: input.memory,
       state: input.state,
       repositories: input.repositories,
     });

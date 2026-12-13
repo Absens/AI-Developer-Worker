@@ -68,6 +68,7 @@ export class App {
   protected readonly sessionService = inject(SessionService);
   protected readonly navItems: NavItem[] = [
     { label: 'Очередь', icon: 'pi pi-list', route: '/', testId: 'nav-queue', capability: 'canReadTasks' },
+    { label: 'AI-команда', icon: 'pi pi-objects-column', route: '/command-center', testId: 'nav-command-center', capability: 'canReadOperations' },
     {
       label: 'Новая задача',
       icon: 'pi pi-plus-circle',

@@ -1,3 +1,4 @@
+import { executionPolicy, withAgentBudget, withAgentStage } from "./agentBudget.js";
 import { engineeringMemory, type EngineeringMemory } from "./engineeringMemory.js";
 import { runTeamImplementation } from "./teamOrchestrator.js";
 import type { QaSession } from "./qaScenarios.js";
@@ -868,7 +869,9 @@ export class WorkerOrchestrator {
     comments: CommentWithMetadata[],
   ): Promise<CycleOutcome> {
     try {
-      return await this.processIssue(issue, comments);
+      return await withAgentBudget(this.config.tokenBudget, async entry => {
+        this.logger.info("Codex agent usage.", { issueKey: issue.key, ...entry });
+      }, () => this.processIssue(issue, comments));
     } catch (error) {
       if (error instanceof TemporaryIntegrationError) {
         this.logger.error("Temporary integration error while processing issue.", {
@@ -1066,10 +1069,12 @@ export class WorkerOrchestrator {
         memoryContext,
         imageContext,
       );
+      const policy = executionPolicy(this.config, analysisDecision);
       const teamMode = this.config.teamModeEnabled && !resumeContext;
       const execution = await this.runCodexStage(issue, "implementation", () => {
         if (teamMode) {
           return runTeamImplementation({
+            policy,
             repoPath: this.config.repoPath,
             codex: this.codex,
             prompt: implementationPrompt,
@@ -1078,6 +1083,9 @@ export class WorkerOrchestrator {
               this.logger.info(message, { kind, agents, issueKey: issue.key });
             },
           });
+        }
+        if (policy.model && !resumeContext) {
+          return this.codex.runInitial(implementationPrompt, undefined, { ...codexOptions, model: policy.model });
         }
         return resumeContext
           ? this.runResumeOrInitial(
@@ -1944,7 +1952,7 @@ export class WorkerOrchestrator {
       message: `Codex ${stage} started.`,
     });
     const startedAt = Date.now();
-    const execution = await run();
+    const execution = await withAgentStage(stage, run);
     this.telemetry.recordCodexRun({
       workerId: this.config.workerId,
       repositoryName: this.repositoryName(),

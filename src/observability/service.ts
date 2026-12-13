@@ -137,6 +137,7 @@ class RuntimeObservabilityService implements ObservabilityService {
     projectManager?: ProjectManagerApiDependencies,
     telegramWebhook?: TelegramWebhookRoute,
     settings?: ManagedSettingsService,
+    memory?: () => import("../domain/memoryStore.js").FileMemoryStore | undefined,
   ) {
     this.metrics = new InMemoryMetricsRegistry();
     this.events = new InMemoryEventStore(config, this.metrics, logger);
@@ -155,7 +156,7 @@ class RuntimeObservabilityService implements ObservabilityService {
       taskTracker,
       projectManager,
       telegramWebhook,
-      settings,
+      settings, memory,
     });
     this.metrics.setGauge("ai_developer_build_info", {
       version: process.env.npm_package_version ?? "unknown",
@@ -467,6 +468,7 @@ export const createObservabilityService = (
   projectManager?: ProjectManagerApiDependencies,
   telegramWebhook?: TelegramWebhookRoute,
   settings?: ManagedSettingsService,
+  memory?: () => import("../domain/memoryStore.js").FileMemoryStore | undefined,
 ): ObservabilityService => {
   const resolved = config ?? defaultObservabilityConfig();
   if (!resolved.enabled && !resolved.taskTrackerUi.enabled) {
@@ -479,6 +481,6 @@ export const createObservabilityService = (
     taskTracker,
     projectManager,
     telegramWebhook,
-    settings,
+    settings, memory,
   );
 };

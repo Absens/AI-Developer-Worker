@@ -288,13 +288,14 @@ export class SettingsPageComponent implements OnInit {
     const definition: ProjectDefinitionDto = { ...fields };
     const optionalText = [
       'buildCommand', 'typeCheckCommand', 'securityScanCommand', 'sastCommand',
-      'coverageCommand', 'coverageReportFile', 'visualRegressionCommand', 'visualQaDir', 'visualQaPath', 'model',
+      'coverageCommand', 'coverageReportFile', 'visualRegressionCommand', 'visualQaDir', 'visualQaPath', 'model', 'economyModel',
     ] as const;
     for (const key of optionalText) {
       const value = definition[key]?.trim();
       if (value) definition[key] = value;
       else delete definition[key];
     }
+    if (definition.tokenBudget == null) delete definition.tokenBudget;
     if (!definition.visualQaDir) {
       delete definition.visualQaPath;
       delete definition.qaScenariosEnabled;

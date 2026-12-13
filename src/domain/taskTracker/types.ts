@@ -823,7 +823,11 @@ export interface RepositoryTaskSummary {
   activity?: { created: number; completed: number };
 }
 
+export type ConsoleTask = Pick<TaskRecord, "id" | "title" | "repositoryName" | "priority" | "status" | "updatedAt" | "events" | "decisions">;
+
 export interface TaskTrackerClient {
+  consoleTasks?(since: string, repository?: string): Promise<ConsoleTask[]>;
+  prioritize?(id: string, priority: string, actor: TaskActor): Promise<void>;
   getRepositoryTaskSummary?(repositoryName: string, waitingLimit: number, since?: Date): Promise<RepositoryTaskSummary>;
   recoverAbandonedTask(taskId: string, input: RecoverAbandonedTaskInput): Promise<TaskRecord>;
   listTasks(input?: ListTasksInput): Promise<TaskRecord[]>;
