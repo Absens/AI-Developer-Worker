@@ -1,3 +1,4 @@
+import { AiWorkspace } from "../src/domain/aiWorkspace.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -70,6 +71,7 @@ const createServer = async (
   taskTrackerUiOverrides: Partial<TaskTrackerUiConfig> = {},
   projectManager?: ProjectManagerApiDependencies,
   memory?: FileMemoryStore,
+  workspace?: AiWorkspace,
 ) => {
   const config = {
     ...defaultObservabilityConfig(),
@@ -98,6 +100,7 @@ const createServer = async (
     readiness: () => ({ ready: true, reason: "ready" }),
     repositories: () => ["developer"],
     memory: () => memory,
+    workspace,
     ...(tracker ? { taskTracker: tracker } : {}),
     ...(projectManager ? { projectManager } : {}),
   });
@@ -2184,5 +2187,54 @@ it("allows only project-scoped transitions of memory proposals by admins", async
     expect((await decide("revoke")).status).toBe(200);
     expect(await store.loadPromptRules("developer")).toEqual([]);
     expect((await requestJson(baseUrl, path + "-other", {headers})).status).toBe(400);
+  } finally { await rm(dir, {recursive:true,force:true}); }
+});
+
+it("streams a project discussion, isolates history and queues the approved plan exactly once", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "console-chat-"));
+  try {
+    const prompts: string[] = [];
+    const workspace = new AiWorkspace(dir, () => ({
+      model: "test", baseBranch: "main", queue: "DEV", tags: [], runner: {
+        async runInitial(prompt, observe, options) {
+          expect(options?.sandbox).toBe("read-only");
+          prompts.push(prompt);
+          observe?.({ kind: "codex_agent_message", type: "item.completed", mode: "new", message: "Изучаю тесты" });
+          return { process: { exitCode: 0, stdout: "", stderr: "" }, finalMessage: "Добавить проверки",
+            usage: { input: 100, cachedInput: 25, output: 10 } };
+        },
+      },
+    }));
+    const { baseUrl, tracker } = await createServer(undefined, {}, undefined, undefined, workspace);
+    const admin = { ...operatorHeaders, "x-task-tracker-role": "admin" };
+    const post = (body: object, headers: Record<string,string> = admin) =>
+      fetch(baseUrl + "/api/workspace", { method: "POST", headers, body: JSON.stringify({repository:"developer", ...body}) });
+    const first = { action: "send", version: 0, question: "План", file: { name: "test.md", text: "Проверить API" } };
+    expect((await post(first, operatorHeaders)).status).toBe(403);
+    expect((await post(first, { ...admin, origin: "https://other.invalid" })).status).toBe(403);
+    expect((await post({ ...first, repository: "unknown" })).status).toBe(400);
+    expect((await post({ ...first, file: { name: "../x.png", data: "AAAA" } })).status).toBe(400);
+    const lines = (await (await post(first)).text()).trim().split("\n").map(line => JSON.parse(line));
+    expect(lines[1].progress).toBe("Изучаю тесты");
+    const { id, turns } = lines.at(-1).result.chat;
+    expect(turns[0].usage.cachedInput).toBe(25);
+    expect(prompts[0]).toContain("Проверить API");
+    expect((await post({ action: "read", id }, { ...admin, "x-task-tracker-user": "someone" })).status).toBe(400);
+    expect((await post({ ...first, id })).status).toBe(400);
+    await (await post({ action: "send", id, version: 1, question: "Уточни" })).text();
+    expect(prompts[1]).toContain("Добавить проверки");
+    expect(await tracker!.listTasks({})).toHaveLength(0);
+    const approve = { action:"approve", id, version:2, plan:"Утверждённый текст" };
+    const result = await (await post(approve)).json();
+    expect(result.activity.status).toBe("ready");
+    expect((await (await post(approve)).json()).chat.taskId).toBe(result.chat.taskId);
+    expect(await tracker!.listTasks({})).toMatchObject([{ description: approve.plan, repositoryName:"developer" }]);
+    expect((await post({action:"delete",id,version:2})).status).toBe(200);
+    expect((await (await post({action:"read"})).json()).threads).toEqual([]);
+    const bearer = { authorization: "Bearer system-token", "content-type": "application/json" };
+    const response = await (await post(first, bearer)).text();
+    const systemChat = JSON.parse(response.trim().split("\n").at(-1)!).result.chat;
+    const queued = await (await post({ ...approve, id:systemChat.id, version:1 }, bearer)).json();
+    expect(queued.activity.status).toBe("ready");
   } finally { await rm(dir, {recursive:true,force:true}); }
 });

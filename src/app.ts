@@ -1,3 +1,4 @@
+import { workspaceRuntime } from "./workspaceRuntime.js";
 import { Pool } from "pg";
 
 import { buildRepositoryRuntimeConfig, loadFleetConfig } from "./config.js";
@@ -877,6 +878,7 @@ export const buildApplication = (env: NodeJS.ProcessEnv = process.env) => {
     telegramAssistant.webhook,
     undefined,
     () => fleetConfig.memory?.enabled ? new FileMemoryStore(fleetConfig.memory, logger) : undefined,
+    workspaceRuntime(() => fleetConfig, fleetConfig.repositories, logger),
   );
   const internalCleanup =
     fleetConfig.taskTracker?.provider === "internal" &&

@@ -1,3 +1,4 @@
+import { WorkspaceError } from "../domain/aiWorkspace.js";
 import { createHash } from "node:crypto";
 import { sanitizeRepositoryKey } from "../utils/repositoryKey.js";
 import { commandSnapshot } from "./commandCenter.js";
@@ -54,6 +55,7 @@ import { redactSecrets } from "./redaction.js";
 import type { WorkerStateRegistry } from "./state.js";
 
 interface TaskTrackerHumanApiInput {
+  workspace?: import("../domain/aiWorkspace.js").AiWorkspace;
   memory?: () => import("../domain/memoryStore.js").FileMemoryStore | undefined;
   settings?: ManagedSettingsService;
   config: TaskTrackerUiConfig;
@@ -401,7 +403,7 @@ export class TaskTrackerHumanApi {
       path === `${apiPath}/tasks` ||
       path === `${apiPath}/tasks:bulk-create` ||
       path === `${apiPath}/proposals` ||
-      path === `${apiPath}/command-center` || path.startsWith(`${apiPath}/command-center/`) ||
+      path === `${apiPath}/workspace` || path === `${apiPath}/command-center` || path.startsWith(`${apiPath}/command-center/`) ||
       path === `${apiPath}/operations` ||
       path === `${apiPath}/project-goals` ||
       path.startsWith(`${apiPath}/project-goals/`) ||
@@ -489,6 +491,64 @@ export class TaskTrackerHumanApi {
           role: auth.role,
           generatedAt: new Date().toISOString(),
         });
+        return;
+      }
+
+      if (route === "/workspace") {
+        const auth = this.requireAuth(request, "admin");
+        const workspace = this.input.workspace;
+        if (!workspace) throw new HttpApiError(404, "AI Workspace выключен.");
+        const origin = headerValue(request, "origin");
+        if (request.method !== "POST" || !headerValue(request, "content-type")?.toLowerCase().startsWith("application/json") ||
+            headerValue(request, "sec-fetch-site") === "cross-site" || (origin && new URL(origin).host !== headerValue(request, "host")))
+          throw new HttpApiError(403, "Требуется JSON с того же сайта.");
+        const body = requireObject(await this.readJson(request), "body");
+        const repository = requiredString(body.repository, "repository");
+        const projects = this.input.settings ? await this.input.settings.catalog() : await this.repositoryDirectory();
+        if (!projects.some(p => p.id === repository)) throw new HttpApiError(400, "Проект недоступен.");
+        const stream = (data: unknown) => {
+          if (response.destroyed) return;
+          if (!response.headersSent) response.writeHead(200, {
+            "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no",
+          });
+          response.write(JSON.stringify(data) + "\n");
+        };
+        try {
+          const result = await workspace.request(JSON.stringify([auth.service, auth.actor.id]), repository, body,
+            progress => stream({ progress }), async (id, title, description, profile) => {
+              const existing = await tracker.findTaskByExternalRef("workspace", id);
+              if (existing) {
+                if (existing.repositoryName !== repository || existing.description !== description ||
+                    existing.createdBy.id !== auth.actor.id) throw new WorkspaceError("Проверьте уже созданную задачу.");
+                return existing.id;
+              }
+              const created = await this.createTaskFromBody(tracker, {
+                ...(auth.service === "system" ? { source: "workspace", idempotencyKey: id } : {}),
+                title, description, status: "ready", repositoryName: repository, repoPathKey: repository,
+                baseBranch: profile.baseBranch, queue: profile.queue, tags: profile.tags,
+                externalRefs: [{ provider: "workspace", externalKey: id }],
+              }, auth);
+              return created.task.id;
+            });
+          if (body.action === "send") {
+            stream({ result });
+            response.end();
+          } else {
+            const id = result.chat?.taskId;
+            const task = id ? await tracker.getTask(id).catch(() => undefined) : undefined;
+            const snapshot = task && task.repositoryName === repository
+              ? commandSnapshot([task], await tracker.listActiveLeases(), 0) : undefined;
+            const activity = snapshot && { ...snapshot.tasks[0], revision: task?.revisions.at(-1)?.revisionNumber,
+              feed: snapshot.feed.slice(0, 4) };
+            response.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+            response.end(JSON.stringify({ ...result, activity }));
+          }
+        } catch (error) {
+          const message = error instanceof WorkspaceError ? error.message : "Не удалось выполнить запрос AI Workspace.";
+          if (!response.headersSent) throw new HttpApiError(error instanceof WorkspaceError ? 400 : 503, message);
+          stream({ error: message });
+          response.end();
+        }
         return;
       }
 
@@ -1100,6 +1160,7 @@ export class TaskTrackerHumanApi {
       role: auth.role,
       authMode: this.input.config.authMode,
       capabilities: {
+        canUseWorkspace: Boolean(this.input.workspace && hasTaskTracker) && canRole("admin"),
         canManageSettings: Boolean(this.input.settings) && canRole("admin"),
         managedProjects: Boolean(this.input.settings),
         canReadTasks: canRole("viewer"),

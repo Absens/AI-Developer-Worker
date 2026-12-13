@@ -29,6 +29,7 @@ export interface TelegramWebhookRoute {
 }
 
 interface ObservabilityServerInput {
+  workspace?: import("../domain/aiWorkspace.js").AiWorkspace;
   memory?: () => import("../domain/memoryStore.js").FileMemoryStore | undefined;
   settings?: ManagedSettingsService;
   config: ObservabilityConfig;
@@ -221,6 +222,7 @@ export class ObservabilityHttpServer {
       projectManager: input.projectManager,
       settings: input.settings,
       memory: input.memory,
+      workspace: input.workspace,
       state: input.state,
       repositories: input.repositories,
     });
