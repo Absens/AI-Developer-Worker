@@ -875,6 +875,8 @@ export const buildApplication = (env: NodeJS.ProcessEnv = process.env) => {
     internalTaskTracker,
     projectManager.dependencies,
     telegramAssistant.webhook,
+    undefined,
+    () => fleetConfig.memory?.enabled ? new FileMemoryStore(fleetConfig.memory, logger) : undefined,
   );
   const internalCleanup =
     fleetConfig.taskTracker?.provider === "internal" &&

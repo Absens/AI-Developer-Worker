@@ -278,6 +278,7 @@ const latestAnalysisDecision = (
   };
 };
 
+class OperatorInterruption extends Error {}
 class ExecutionLeaseUnavailableError extends Error {}
 
 export class InternalWorkerOrchestrator {
@@ -298,6 +299,21 @@ export class InternalWorkerOrchestrator {
       if (error instanceof ExecutionLeaseUnavailableError) throw error;
       throw new ExecutionLeaseUnavailableError("Cannot confirm execution ownership; publication is blocked.");
     }
+  }
+
+  private async checkpoint(taskId: string): Promise<void> {
+    await this.assertExecutionLease(taskId);
+    const task = await this.taskTracker.getTask(taskId);
+    const leaseId = this.executionClaims.get(taskId)?.taskLease.leaseId;
+    const request = [...task.events].reverse().find(e => e.kind === "operator_request" &&
+      e.source === "policy_admin" && e.payload?.leaseId === leaseId);
+    if (!request || !["analyzing", "implementing", "validating", "decomposing"].includes(task.status)) return;
+    const pause = request.payload?.action === "pause";
+    if (!pause && request.payload?.action !== "stop") return;
+    await this.assertExecutionLease(taskId);
+    await this.taskTracker.setStatus(taskId, pause ? "blocked" : "cancelled",
+      pause ? "Приостановлено оператором" : "Остановлено оператором", { expectedStatus: task.status });
+    throw new OperatorInterruption();
   }
 
   private shuttingDown = false;
@@ -682,6 +698,7 @@ export class InternalWorkerOrchestrator {
         await this.syncExternalMirror(claim.task.id);
         return handled;
       } catch (error) {
+        if (error instanceof OperatorInterruption) return true;
         if (error instanceof ExecutionLeaseUnavailableError) {
           this.logger.warn(error.message, { taskId: claim.task.id });
           return false;
@@ -795,7 +812,17 @@ export class InternalWorkerOrchestrator {
       } catch {
         this.logger.warn("Unable to record agent usage.", { taskId });
       }
-    }, run);
+    }, run, async (agent, model) => {
+      const leaseId = this.executionClaims.get(taskId)?.taskLease.leaseId;
+      try {
+        await this.workflow.recordLifecycleEvent(taskId, {
+          kind: "agent_started", source: "worker_agent", message: agent + " · " + model,
+          payload: { agent, model, leaseId },
+        });
+      } catch {
+        this.logger.warn("Unable to record agent start.", { taskId });
+      }
+    });
   }
 
   private async processClaimedTask(
@@ -824,6 +851,7 @@ export class InternalWorkerOrchestrator {
       );
       return outcome;
     } catch (error) {
+      if (error instanceof OperatorInterruption) return "processed";
       if (error instanceof ExecutionLeaseUnavailableError) {
         this.logger.warn(error.message, { taskId: claim.task.id });
         return "waiting";
@@ -980,7 +1008,7 @@ export class InternalWorkerOrchestrator {
             codex: context.codex,
             prompt: implementationPrompt,
             options: codexOptions,
-            checkLease: () => this.assertExecutionLease(task.id),
+            checkLease: () => this.checkpoint(task.id),
             report: async (kind, message, agents) => {
               await this.workflow.recordLifecycleEvent(task.id, {
                 kind, source: "worker_agent", message, payload: { agents },
@@ -1775,7 +1803,7 @@ export class InternalWorkerOrchestrator {
       memory,
       config: context.config, git: context.git, codex: context.codex, branch,
       issue: task ?? issue, acceptanceCriteria: task?.acceptanceCriteria,
-      assertLease: () => this.assertExecutionLease(taskId),
+      assertLease: () => this.checkpoint(taskId),
       record: (report, message) => this.workflow.recordLifecycleEvent(taskId, {
         kind: "independent_review", source: "worker_agent", message, payload: { ...report },
       }),
@@ -1792,7 +1820,7 @@ export class InternalWorkerOrchestrator {
     implementationSummary?: string,
     memory?: EngineeringMemory,
   ): Promise<void> {
-    await this.assertExecutionLease(taskId);
+    await this.checkpoint(taskId);
     await this.recordWorkflowEvent(context, taskId, {
       type: "publish_started",
       status: "info",
@@ -1874,7 +1902,7 @@ export class InternalWorkerOrchestrator {
           });
         });
     };
-    await this.assertExecutionLease(taskId);
+    await this.checkpoint(taskId);
     const execution = await withAgentStage(stage, () => run(observer));
     await this.assertExecutionLease(taskId);
     await observerFlush;
@@ -1909,6 +1937,7 @@ export class InternalWorkerOrchestrator {
         timedOut: execution.process.timedOut,
       },
     });
+    await this.checkpoint(taskId);
     return execution;
   }
 

@@ -429,7 +429,7 @@ describe("worker smoke", () => {
   }, SMOKE_TEST_TIMEOUT_MS);
 
   const chrome = [process.env.VISUAL_QA_CHROMIUM_PATH, "/usr/bin/google-chrome", "/usr/bin/chromium"].find(p => p && existsSync(p));
-  it.each(["native", "team", "budget", "economy", "self-improvement", ...(chrome ? ["visual-qa", "qa-defect", "qa-repair"] : [])])("processes a %s task end-to-end without Yandex comments", async (mode) => {
+  it.each(["native", "team", "pause", "stop", "budget", "economy", "self-improvement", ...(chrome ? ["visual-qa", "qa-defect", "qa-repair"] : [])])("processes a %s task end-to-end without Yandex comments", async (mode) => {
     const workspace = createTempWorkspace();
     cleanupPaths.push(workspace);
 
@@ -606,6 +606,21 @@ describe("worker smoke", () => {
         });
       }
 
+      if (mode === "pause" || mode === "stop") {
+        const original = taskTracker.appendEvent.bind(taskTracker);
+        vi.spyOn(taskTracker, "appendEvent").mockImplementation(async (id, event) => {
+          await original(id, event);
+          if (event.kind === "agent_usage" && event.payload?.agent === "analysis") {
+            const lease = (await taskTracker.listActiveLeases()).find(l => l.kind === "task");
+            await original(id, { kind: "operator_request", source: "policy_admin", payload: { leaseId: lease?.leaseId, action: mode } });
+          }
+        });
+        await orchestrator.runOnce();
+        expect((await taskTracker.getTask(taskId)).status).toBe(mode === "pause" ? "blocked" : "cancelled");
+        expect(await taskTracker.listActiveLeases()).toHaveLength(0);
+        expect(mockServer.mergeRequests).toHaveLength(0);
+        return;
+      }
       const outcome = await orchestrator.runOnce();
       const task = await taskTracker.getTask(taskId);
       const usage = task.events.filter(e => e.kind === "agent_usage").map(e => e.payload);

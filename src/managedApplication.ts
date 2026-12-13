@@ -1,3 +1,4 @@
+import { FileMemoryStore } from "./domain/memoryStore.js";
 import { Pool } from "pg";
 import { buildRepositoryRuntimeConfig } from "./config.js";
 import { PostgresProjectManagerStore } from "./integrations/internalTracker/index.js";
@@ -91,7 +92,8 @@ export const buildManagedApplication = async (env: NodeJS.ProcessEnv = process.e
   const workspace = new ManagedWorkspace(bootstrap.workspaceRoot);
   const settings = new ManagedSettingsService(store, new TokenCipher(bootstrap.encryptionKey), new ManagedGitLabGateway(bootstrap.allowedOrigins), workspace, bootstrap.allowedOrigins, fleet.memory?.enabled);
   const profiles: RepositoryProfile[] = [];
-  const observability = createObservabilityService(fleet.observability, logger, profiles, tracker, undefined, undefined, settings);
+  const observability = createObservabilityService(fleet.observability, logger, profiles, tracker, undefined, undefined, settings,
+    () => agents.fleet.memory?.enabled ? new FileMemoryStore(agents.fleet.memory, logger) : undefined);
   const managerStore = new PostgresProjectManagerStore(pool);
   const agents = new ManagedAgentsController({
     fleet, profiles, settings, root: bootstrap.workspaceRoot,

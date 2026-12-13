@@ -272,3 +272,18 @@ describe("real PostgreSQL console search and write conflicts", () => {
     )).toMatchObject([{ actor, message, payload: { from: "human_testing", to: "done" } }]);
   });
 });
+
+it("loads command data with events, filters projects and updates queue priority atomically", async () => {
+  const f = await start();
+  const { tracker } = f.newWorker("console-operator");
+  await tracker.createTask(taskInput("target"));
+  await tracker.createTask(taskInput("unrelated", "repo-b"));
+  await tracker.prioritize("target", "high", human);
+  await tracker.appendEvent("target", { kind: "agent_usage", source: "worker_agent", payload: { agent: "qa" } });
+  const rows = await tracker.consoleTasks("2020-01-01T00:00:00Z", "repo-a");
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.priority).toBe("high");
+  expect(rows[0]?.events.find(e => e.kind === "agent_usage")?.payload?.agent).toBe("qa");
+  await tracker.setStatus("target", "blocked");
+  await expect(tracker.prioritize("target", "critical", human)).rejects.toThrow(TaskWriteConflictError);
+});

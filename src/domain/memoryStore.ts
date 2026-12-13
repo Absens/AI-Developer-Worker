@@ -373,7 +373,7 @@ const validateLearning = (value: unknown, repository: string): LearningDecision[
     if (rule.repositoryName !== repository || ids.has(rule.id) ||
         !/^learn-[a-f0-9]{12}$/.test(rule.id) ||
         (state === "approved") !== (rule.approvalState === "approved") ||
-        (state !== "pending" && !/^telegram:[1-9]\d*$/.test(actor))) {
+        (state !== "pending" && !/^(?:telegram:[1-9]\d*|console:[a-f0-9]{64})$/.test(actor))) {
       throw new Error(path + " has inconsistent learning metadata.");
     }
     ids.add(rule.id);
@@ -532,6 +532,11 @@ export class FileMemoryStore implements MemoryStore {
     const file = join(this.repositoryDir(repositoryName), "learning.json");
     if (!(await fileExists(file))) return [];
     return validateLearning(parseJson(await readFile(file, "utf8"), file), repositoryName);
+  }
+
+  async listDecisions(repositoryName: string): Promise<LearningDecision[]> {
+    if (!this.config.enabled || this.isDisabled(repositoryName)) return [];
+    return this.readLearning(repositoryName);
   }
 
   async updateLearning<T>(

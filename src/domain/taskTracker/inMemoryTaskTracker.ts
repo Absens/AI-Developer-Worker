@@ -1005,6 +1005,13 @@ export class InMemoryTaskTrackerClient implements TaskTrackerClient {
     return buildAgentTaskContext(this.requireTask(taskId));
   }
 
+  async prioritize(id: string, priority: string, actor: TaskRecord["createdBy"]): Promise<void> {
+    const task = this.requireTask(id);
+    if (task.status !== "ready") throw new TaskWriteConflictError(id, "status", "ready", task.status);
+    task.priority = priority;
+    await this.appendEvent(id, { kind: "priority_changed", source: "human", actor, message: priority });
+  }
+
   async appendEvent(taskId: string, input: TaskEventInput): Promise<void> {
     const task = this.requireTask(taskId);
     const createdAt = input.createdAt ?? this.nowIso();

@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { sanitizeRepositoryKey } from "../utils/repositoryKey.js";
+import { commandSnapshot } from "./commandCenter.js";
 import type { ManagedSettingsService, RepositoryDirectoryEntry } from "../domain/settings/service.js";
 import { SettingsError } from "../domain/settings/types.js";
 import { handleManagedSettingsRequest } from "./managedSettingsApi.js";
@@ -51,6 +54,7 @@ import { redactSecrets } from "./redaction.js";
 import type { WorkerStateRegistry } from "./state.js";
 
 interface TaskTrackerHumanApiInput {
+  memory?: () => import("../domain/memoryStore.js").FileMemoryStore | undefined;
   settings?: ManagedSettingsService;
   config: TaskTrackerUiConfig;
   taskTracker?: TaskTrackerClient;
@@ -397,6 +401,7 @@ export class TaskTrackerHumanApi {
       path === `${apiPath}/tasks` ||
       path === `${apiPath}/tasks:bulk-create` ||
       path === `${apiPath}/proposals` ||
+      path === `${apiPath}/command-center` || path.startsWith(`${apiPath}/command-center/`) ||
       path === `${apiPath}/operations` ||
       path === `${apiPath}/project-goals` ||
       path.startsWith(`${apiPath}/project-goals/`) ||
@@ -484,6 +489,83 @@ export class TaskTrackerHumanApi {
           role: auth.role,
           generatedAt: new Date().toISOString(),
         });
+        return;
+      }
+
+      if (route === "/command-center" && request.method === "GET") {
+        this.requireAuth(request, "viewer");
+        const repository = optionalString(url.searchParams.get("repository"));
+        const days = Number(url.searchParams.get("days") ?? 7);
+        if (![1, 7, 30].includes(days)) throw new HttpApiError(400, "Недопустимый период.");
+        const since = Date.now() - days * 86400000;
+        const [tasks, leases, projects] = await Promise.all([
+          tracker.consoleTasks?.(new Date(since).toISOString(), repository) ?? tracker.listTasks({ repositoryName: repository, limit: 500 }),
+          tracker.listActiveLeases(), this.repositoryDirectory(),
+        ]);
+        json(response, 200, { ...commandSnapshot(tasks, leases, since), projects });
+        return;
+      }
+
+      if (route === "/command-center/lessons" || route === "/command-center/control") {
+        const lessons = route.endsWith("/lessons");
+        const auth = this.requireAuth(request, lessons ? "admin" : "operator");
+        const write = request.method === "POST";
+        if (!write && (!lessons || request.method !== "GET")) throw new HttpApiError(405, "Метод не поддерживается.");
+        if (write) {
+          const origin = headerValue(request, "origin");
+          if (!headerValue(request, "content-type")?.toLowerCase().startsWith("application/json") ||
+              headerValue(request, "sec-fetch-site") === "cross-site" || (origin && new URL(origin).host !== headerValue(request, "host"))) {
+            throw new HttpApiError(403, "Требуется JSON с того же сайта.");
+          }
+        }
+        const body = write ? requireObject(await this.readJson(request), "body") : {};
+        const action = optionalString(body.action);
+        if (lessons) {
+          const repository = optionalString(url.searchParams.get("repository"));
+          if (!repository || !(await this.repositoryDirectory()).some(r => r.id === repository) ||
+              [".", "..", ""].includes(sanitizeRepositoryKey(repository))) throw new HttpApiError(400, "Выберите проект.");
+          const store = this.input.memory?.();
+          if (!store) throw new HttpApiError(409, "Память проектов выключена.");
+          try {
+            if (write) {
+              await store.updateLearning(repository, entries => {
+                const item = entries.find(e => e.rule.id === body.id);
+                if (!item || (action === "revoke" ? item.state !== "approved" : item.state !== "pending") ||
+                    !["approve", "reject", "revoke"].includes(action ?? "")) throw new HttpApiError(409, "Обновите список правил.");
+                item.state = action === "approve" ? "approved" : action === "reject" ? "rejected" : "revoked";
+                item.actor = "console:" + createHash("sha256").update(auth.actor.id).digest("hex");
+                item.rule.approvalState = item.state === "approved" ? "approved" : "draft";
+                item.rule.updatedAt = new Date().toISOString();
+              });
+            }
+            const rules = (await store.listDecisions(repository)).reverse().map(({rule, state}) => ({
+              id: rule.id, title: rule.title, instruction: rule.instruction, state,
+              scope: [...rule.taskTypes, ...rule.promptProfileIds].join(" · "),
+            }));
+            json(response, 200, { rules: redactSecrets(rules) });
+          } catch (error) {
+            if (error instanceof HttpApiError) throw error;
+            throw new HttpApiError(503, "Хранилище памяти недоступно.");
+          }
+          return;
+        }
+        const id = optionalString(body.id);
+        if (!id) throw new HttpApiError(400, "Укажите задачу.");
+        const task = await tracker.getTask(id);
+        if (task.status !== body.status) throw new HttpApiError(409, "Статус изменился. Обновите панель.");
+        const value = optionalString(body.value);
+        if (action === "priority" && value && ["normal", "high", "critical", "blocker"].includes(value) && tracker.prioritize) {
+          await tracker.prioritize(id, value, auth.actor);
+        } else if (action === "instruction" && value && value.length <= 2000 && !["done", "cancelled"].includes(task.status)) {
+          await tracker.appendComment(id, { kind: "comment", author: { ...auth.actor, owner: "human" }, body: value });
+        } else if ((action === "pause" || action === "stop") && ["analyzing","implementing","validating","decomposing"].includes(task.status)) {
+          const lease = (await tracker.listActiveLeases()).find(l => l.kind === "task" && l.taskId === id);
+          if (!lease) throw new HttpApiError(409, "Исполнитель недоступен.");
+          await tracker.appendEvent(id, { kind: "operator_request", source: "policy_admin", actor: auth.actor,
+            message: action === "pause" ? "Запрошена пауза" : "Запрошена остановка",
+            payload: { action, leaseId: lease.leaseId } });
+        } else throw new HttpApiError(400, "Действие недоступно.");
+        json(response, 200, { ok: true });
         return;
       }
 
@@ -1551,6 +1633,9 @@ export class TaskTrackerHumanApi {
       const current = await tracker.getTask(taskId);
       if (isExecutionInProgress(current.status)) {
         throw new HttpApiError(409, "Stop the executor and use recover-abandoned before changing an executing task.");
+      }
+      if (body.expectedStatus !== undefined && body.expectedStatus !== current.status) {
+        throw new HttpApiError(409, "Статус изменился. Обновите панель.");
       }
       expectedStatus = current.status;
     }

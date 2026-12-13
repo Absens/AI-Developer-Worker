@@ -1353,6 +1353,39 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
     return buildAgentTaskContext(await this.getTask(taskId));
   }
 
+  async prioritize(id: string, priority: string, actor: TaskActor): Promise<void> {
+    await this.withTransaction(async client => {
+      const now = this.nowIso();
+      const { rows } = await client.query<{ status: TaskStatus }>("SELECT status FROM tasks WHERE id=$1 FOR UPDATE", [id]);
+      if (!rows[0]) throw new TaskNotFoundError(id);
+      if (rows[0].status !== "ready") throw new TaskWriteConflictError(id, "status", "ready", rows[0].status);
+      await client.query("UPDATE tasks SET priority=$2, updated_at=$3 WHERE id=$1", [id, priority, now]);
+      await this.insertEvent(client, { id: `evt_${randomUUID()}`, taskId: id, kind: "priority_changed",
+        source: "human", actor, message: priority, createdAt: now });
+    });
+  }
+
+  async consoleTasks(since: string, repository?: string) {
+    // One snapshot, without hydrating attachments, comments and revisions for each task.
+    const { rows } = await this.db.query<TaskRow & { events: QueryResultRow[]; decisions: QueryResultRow[] }>(`
+      WITH selected AS (
+        SELECT id, title, status, priority, repository_name, updated_at FROM tasks
+        WHERE ($1::text IS NULL OR repository_name=$1)
+        ORDER BY updated_at DESC, id LIMIT 500
+      )
+      SELECT t.*,
+        ARRAY(SELECT row_to_json(e) FROM task_events e WHERE e.task_id=t.id AND e.created_at >= $2
+          ORDER BY e.created_at, e.id) AS events,
+        ARRAY(SELECT row_to_json(d) FROM task_decisions d WHERE d.task_id=t.id AND d.created_at >= $2
+          ORDER BY d.created_at DESC LIMIT 10) AS decisions
+      FROM selected t ORDER BY t.updated_at DESC, t.id`, [repository ?? null, since]);
+    return rows.map(t => ({
+      id: t.id, title: t.title, status: t.status, priority: t.priority ?? undefined,
+      repositoryName: t.repository_name ?? undefined, updatedAt: toIso(t.updated_at),
+      events: t.events.map(e => this.mapEvent(e)), decisions: t.decisions.map(d => this.mapDecision(d)),
+    }));
+  }
+
   async appendEvent(taskId: string, input: TaskEventInput): Promise<void> {
     const createdAt = input.createdAt ?? this.nowIso();
     await this.withTransaction(async (client) => {
