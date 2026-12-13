@@ -33,6 +33,7 @@ it("uses the pinned gates and repair budget instead of newly saved settings", ()
     coverageReportFile: "coverage/summary.json",
     minCoveragePercent: 82.5,
     visualRegressionCommand: "compare",
+    teamModeEnabled: true,
     visualQaDir: "dist/browser", visualQaPath: "/catalog", qaScenariosEnabled: true,
     maxReviewFixAttempts: 0,
   };
@@ -54,6 +55,7 @@ it("uses the pinned gates and repair budget instead of newly saved settings", ()
   const { profile, config } = buildManagedProjectRuntimeConfig(fleet, repoPath, snapshot);
 
   expect(config.independentReviewerEnabled).toBe(true);
+  expect(config.teamModeEnabled).toBe(true);
   expect(profile.repoPath).toBe(repoPath);
   expect(buildQualityGates(config).filter(({ command }) => command).map(({ id, command }) => [id, command]))
     .toEqual([

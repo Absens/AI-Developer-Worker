@@ -3,6 +3,7 @@ export interface ProjectDefinitionDto {
   testCommand: string; lintCommand: string; buildCommand?: string; typeCheckCommand?: string;
   securityScanCommand?: string; sastCommand?: string; coverageCommand?: string; visualQaDir?: string;
   visualQaPath?: string;
+  teamModeEnabled?: boolean;
   qaScenariosEnabled?: boolean;
   visualRegressionCommand?: string;
   coverageReportFile?: string; minCoveragePercent?: number;

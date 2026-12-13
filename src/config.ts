@@ -2410,6 +2410,7 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env, options: { allo
     ...(env.COVERAGE_REPORT_FILE?.trim()
       ? { coverageReportFile: env.COVERAGE_REPORT_FILE.trim() }
       : {}),
+    teamModeEnabled: parseBooleanFlag(env.TEAM_MODE_ENABLED, "TEAM_MODE_ENABLED", false),
     ...visualQaSettings(env.VISUAL_QA_DIR, env.VISUAL_QA_PATH, parseBooleanFlag(env.QA_SCENARIOS_ENABLED, "QA_SCENARIOS_ENABLED", false)),
     ...(env.VISUAL_REGRESSION_COMMAND?.trim()
       ? { visualRegressionCommand: env.VISUAL_REGRESSION_COMMAND.trim() }
@@ -2623,6 +2624,7 @@ const buildSingleRepositoryFleetConfig = (
       ...(config.coverageReportFile
         ? { coverageReportFile: config.coverageReportFile }
         : {}),
+      teamModeEnabled: config.teamModeEnabled,
       ...visualQaSettings(config.visualQaDir, config.visualQaPath, config.qaScenariosEnabled),
       ...(config.visualRegressionCommand
         ? { visualRegressionCommand: config.visualRegressionCommand }
@@ -2812,6 +2814,7 @@ const parseRepositoryProfile = (
     ...(optionalProfileString(raw, "coverageReportFile", path)
       ? { coverageReportFile: optionalProfileString(raw, "coverageReportFile", path) }
       : {}),
+    teamModeEnabled: optionalBoolean(raw.teamModeEnabled, `${path}.teamModeEnabled`, false),
     ...visualQaSettings(optionalProfileString(raw, "visualQaDir", path), optionalProfileString(raw, "visualQaPath", path),
       optionalBoolean(raw.qaScenariosEnabled, `${path}.qaScenariosEnabled`, false)),
     ...(optionalProfileString(raw, "visualRegressionCommand", path)
@@ -3346,6 +3349,7 @@ export const buildRepositoryRuntimeConfig = (
   ...(repository.coverageReportFile
     ? { coverageReportFile: repository.coverageReportFile }
     : {}),
+  teamModeEnabled: repository.teamModeEnabled,
   ...visualQaSettings(repository.visualQaDir, repository.visualQaPath, repository.qaScenariosEnabled),
   ...(repository.visualRegressionCommand
     ? { visualRegressionCommand: repository.visualRegressionCommand }

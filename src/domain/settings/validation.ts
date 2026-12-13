@@ -33,7 +33,7 @@ export const validateDefinition = (input: unknown): ProjectDefinition => {
   ] as const;
   const fields = [
     "name", "connectionId", "gitlabProjectId", "baseBranch", "testCommand", "lintCommand",
-    "timeoutSeconds", "maxFixAttempts", "maxReviewFixAttempts", "minCoveragePercent", "qaScenariosEnabled", ...optionalStrings,
+    "timeoutSeconds", "maxFixAttempts", "maxReviewFixAttempts", "minCoveragePercent", "teamModeEnabled", "qaScenariosEnabled", ...optionalStrings,
   ];
   if (Object.keys(body).some(key => !fields.includes(key))) throw new SettingsError(400, "Неизвестные поля настроек проекта.");
   const baseBranch = string(body.baseBranch, "baseBranch");
@@ -60,6 +60,10 @@ export const validateDefinition = (input: unknown): ProjectDefinition => {
     result[key] = string(value, key, key === "model" ? 120 : 4000);
   }
 
+  if (body.teamModeEnabled !== undefined) {
+    if (typeof body.teamModeEnabled !== "boolean") throw new SettingsError(400, "Проверьте флаг командного режима.");
+    result.teamModeEnabled = body.teamModeEnabled;
+  }
   if (body.qaScenariosEnabled !== undefined) {
     if (typeof body.qaScenariosEnabled !== "boolean") throw new SettingsError(400, "Проверьте флаг сценариев QA.");
     result.qaScenariosEnabled = body.qaScenariosEnabled;
