@@ -175,7 +175,7 @@ Digital Twin использует долговременные Codex-сесси�
 
 **Fleet mode.** Конфигурация `WORKER_CONFIG_FILE` задаёт профили репозиториев: checkout, base branch, GitLab project ID, очереди, теги и команды проверки. Есть приоритеты, coordination/lease и recovery. Текущий стандартный Compose всё ещё предполагает заранее существующий checkout — «clone только по URL в пустой volume» описан в [плане](docs/DOCKER_ONLY_SERVER_PLAN.md), но не готов как штатный режим.
 
-**Repository memory.** При `MEMORY_ENABLED=true` анализ и реализация используют компактные проектные знания из `knowledge.json`, утверждённые правила `prompt-rules.json` и похожие ошибки из `failures.jsonl`. Память локальная, файловая и рекомендательная: текущий код и новые человеческие инструкции важнее. Проверка — `npm run memory:validate`.
+**Repository memory.** При `MEMORY_ENABLED=true` анализ и реализация используют компактные проектные знания из `knowledge.json`, утверждённые правила `prompt-rules.json` и похожие ошибки из `failures.jsonl`. Reviewer может предложить [инженерные уроки](docs/MEMORY_LIFECYCLE.md#инженерные-уроки-из-ревью) по архитектуре, исправлениям и замечаниям. После одобрения через Telegram они доступны планировщику и исполнителям. Текущий код и новые человеческие инструкции имеют приоритет. Проверка — `npm run memory:validate`.
 
 **Observability.** Опциональный HTTP-сервер предоставляет `/healthz`, `/readyz`, `/metrics`, события и алерты. Поддерживаются Prometheus и уведомления через webhook, Slack или Telegram. В internal mode есть retention/cleanup для истории, логов и артефактов, а также runbook резервного копирования PostgreSQL.
 
