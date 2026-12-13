@@ -176,6 +176,7 @@ Copy-Item .env.example .env
 | `MIN_COVERAGE_PERCENT` | Нет | Не задано | Необязательный threshold общего line coverage от `0` до `100`. Если задан, более низкое coverage блокирует publish. |
 | `COVERAGE_REPORT_FILE` | Нет | Не задано | Необязательный path к coverage summary относительно `REPO_PATH`, например `coverage/coverage-summary.json`. Предпочтительнее, чем parsing stdout. |
 | `VISUAL_QA_DIR` | Нет | Выключено | Каталог с index.html относительно репозитория для [Visual QA](VALIDATION_POLICY.md#visual-qa). |
+| `QA_SCENARIOS_ENABLED` | Нет | `false` | [Сценарии QA](VALIDATION_POLICY.md#пользовательские-сценарии-qa) после Visual QA. Требуется `VISUAL_QA_DIR`. |
 | `VISUAL_QA_PATH` | Нет | `/` | Локальный путь страницы, например `/catalog`. |
 | `VISUAL_QA_CHROMIUM_PATH` | Нет | Браузер Playwright | Путь к исполняемому файлу Chromium на машине воркера. |
 | `VISUAL_QA_ARTIFACTS_DIR` | Нет | Удаление после проверки | Существующий абсолютный каталог архива снимков вне репозитория. |
@@ -228,7 +229,7 @@ GITLAB_PREFLIGHT_SOURCE_BRANCH=preflight/worker-check
 Перед публикацией или обновлением merge request воркер сначала проверяет, что в целевом репозитории есть изменения. Затем он запускает quality gates в таком fail-fast порядке:
 
 ```text
-typecheck -> lint -> tests -> build -> security_scan -> sast -> coverage -> visual_regression -> visual_qa
+typecheck -> lint -> tests -> build -> security_scan -> sast -> coverage -> visual_regression -> visual_qa -> qa_scenarios
 ```
 
 `LINT_COMMAND` и `TEST_COMMAND` сохраняют значения по умолчанию. Остальные gates пропускаются, если соответствующая command environment variable не задана. Любой configured gate с ненулевым exit блокирует publish и передает gate command, stdout и stderr обратно в Codex fix prompt.

@@ -270,6 +270,10 @@
                         </label>
                       }
                     </div>
+                    @if (project.visualQaDir?.trim()) {
+                      <label><input type="checkbox" name="qaScenariosEnabled" [(ngModel)]="project.qaScenariosEnabled" /> Проверять пользовательские сценарии</label>
+                      <small>QA-агент составит до трёх тестов, заполнит формы и проверит результат. После исчерпания попыток исправления воспроизводимые дефекты попадут в трекер на рассмотрение.</small>
+                    }
                   </fieldset>
                   <fieldset class="settings-disclosure__body">
                     <legend>Покрытие тестами</legend>

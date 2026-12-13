@@ -149,7 +149,13 @@ export const mapValidation = (value: unknown): ValidationSummaryDto | undefined 
     return undefined;
   }
   const raw = record(value);
+  const gates = records(raw['gates']).map(gate => ({
+    id: stringValue(gate['id']),
+    status: stringValue(gate['status']),
+    diagnostic: stringValue(gate['diagnostic']),
+  })).filter(gate => gate.id);
   return {
+    ...(gates.length ? { gates } : {}),
     ...(optionalString(raw['id']) ? { id: optionalString(raw['id']) } : {}),
     ...(optionalString(raw['workerId']) ? { workerId: optionalString(raw['workerId']) } : {}),
     status: stringValue(raw['status']),

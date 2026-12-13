@@ -33,7 +33,7 @@ it("uses the pinned gates and repair budget instead of newly saved settings", ()
     coverageReportFile: "coverage/summary.json",
     minCoveragePercent: 82.5,
     visualRegressionCommand: "compare",
-    visualQaDir: "dist/browser", visualQaPath: "/catalog",
+    visualQaDir: "dist/browser", visualQaPath: "/catalog", qaScenariosEnabled: true,
     maxReviewFixAttempts: 0,
   };
   const active = { revision: 2, definition: pinned, cloneUrl: "https://gitlab.test/team/repo.git" };
@@ -64,6 +64,7 @@ it("uses the pinned gates and repair budget instead of newly saved settings", ()
       ["coverage", "cover"],
       ["visual_regression", "compare"],
       ["visual_qa", "Chromium + Codex"],
+      ["qa_scenarios", "Playwright + Codex"],
     ]);
   expect(config).toMatchObject({
     coverageReportFile: "coverage/summary.json",

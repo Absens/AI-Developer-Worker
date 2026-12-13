@@ -398,6 +398,14 @@ const arrayText = (value: unknown): string | undefined =>
                         [severity]="response.latestValidation.status === 'passed' ? 'success' : 'danger'"
                       />
                       <p class="prewrap">{{ response.latestValidation.summary || response.latestValidation.diagnostic }}</p>
+                      @for (gate of response.latestValidation.gates; track gate.id) {
+                        @if (gate.id === 'qa_scenarios' && gate.status !== 'skipped') {
+                          <details data-testid="qa-scenario-report" [open]="gate.status === 'failed'">
+                            <summary>Пользовательские сценарии QA</summary>
+                            <p class="prewrap">{{ gate.diagnostic }}</p>
+                          </details>
+                        }
+                      }
                       <span class="muted">{{ formatDate(response.latestValidation.createdAt) }}</span>
                     } @else {
                       <p class="prewrap">{{ response.task.latestValidationSummary }}</p>

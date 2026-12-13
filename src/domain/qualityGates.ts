@@ -16,6 +16,7 @@ import type {
   QualityGate,
   QualityGateResult,
 } from "../models/types.js";
+import { runQaScenarios, type QaSession } from "./qaScenarios.js";
 import { runVisualQa, type VisualQaOptions } from "./visualQa.js";
 import type { Logger } from "../utils/logger.js";
 import { runShellCommand } from "../utils/shell.js";
@@ -26,6 +27,7 @@ export type QualityGateCommandRunner = (
 ) => Promise<ProcessResult>;
 
 interface QualityGateRunOptions extends VisualQaOptions {
+  qaSession?: QaSession;
   logger?: Logger;
   commandRunner?: QualityGateCommandRunner;
 }
@@ -209,6 +211,8 @@ export const buildQualityGates = (config: AppConfig): QualityGate[] => [
   },
   ...(config.visualQaDir || config.visualQaPath
     ? [{ id: "visual_qa", label: "Visual QA", command: "Chromium + Codex", required: true }] : []),
+  ...(config.qaScenariosEnabled
+    ? [{ id: "qa_scenarios", label: "QA scenarios", command: "Playwright + Codex", required: true }] : []),
 ];
 
 export const hasFailedQualityGate = (results: QualityGateResult[]): boolean =>
@@ -391,8 +395,9 @@ export const runQualityGates = async (
       continue;
     }
 
-    if (gate.id === "visual_qa") {
-      const result = await runVisualQa(config, options);
+    if (gate.id === "visual_qa" || gate.id === "qa_scenarios") {
+      const result = gate.id === "visual_qa" ? await runVisualQa(config, options)
+        : await runQaScenarios(config, options, options.qaSession ?? {});
       results.push(result);
       logGateResult(options.logger, result);
       if (result.status === "failed") failedGate = result;

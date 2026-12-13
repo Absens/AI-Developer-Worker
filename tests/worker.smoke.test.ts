@@ -424,7 +424,7 @@ describe("worker smoke", () => {
   }, SMOKE_TEST_TIMEOUT_MS);
 
   const chrome = [process.env.VISUAL_QA_CHROMIUM_PATH, "/usr/bin/google-chrome", "/usr/bin/chromium"].find(p => p && existsSync(p));
-  it.each(["native", "self-improvement", ...(chrome ? ["visual-qa"] : [])])("processes a %s task end-to-end without Yandex comments", async (mode) => {
+  it.each(["native", "self-improvement", ...(chrome ? ["visual-qa", "qa-defect", "qa-repair"] : [])])("processes a %s task end-to-end without Yandex comments", async (mode) => {
     const workspace = createTempWorkspace();
     cleanupPaths.push(workspace);
 
@@ -432,7 +432,9 @@ describe("worker smoke", () => {
     const seedPath = join(workspace, "seed");
     const repoPath = join(workspace, "project");
     const codexScriptPath = join(workspace, "codex-internal-smoke.js");
-    if (mode === "visual-qa") vi.stubEnv("VISUAL_QA_CHROMIUM_PATH", chrome);
+    const interactive = mode === "qa-defect" || mode === "qa-repair";
+    const visual = interactive || mode === "visual-qa";
+    if (visual) vi.stubEnv("VISUAL_QA_CHROMIUM_PATH", chrome);
 
     runGit(["init", "--bare", remotePath], workspace);
     runGit(["init", "--initial-branch=main", seedPath], workspace);
@@ -467,7 +469,17 @@ describe("worker smoke", () => {
         "const isAnalysis = stdin.includes('Mode: analysis-only');",
         ...reviewerStub,
         "const target = path.join(process.cwd(), 'internal-output.txt');",
-        `const visual = ${mode === "visual-qa"};`,
+        `const visual = ${visual};`,
+        `const interactive = ${interactive};`,
+        `const repair = ${mode === "qa-repair"};`,
+        `const calls = ${JSON.stringify(join(workspace, "plan-calls"))};`,
+        "if (interactive && stdin.includes('functional QA planner')) {",
+        "  if (!stdin.includes('Calculate') || !args.includes('read-only') || args.includes('resume')) process.exit(8);",
+        "  fs.appendFileSync(calls, 'x');",
+        "  const steps = [{action:'fill',label:'Quantity',value:'3'},{action:'click',label:'Calculate',value:''}];",
+        "  fs.writeFileSync(outputPath, JSON.stringify({cases:[{title:'Cart total',steps,expect:'text',label:'',value:'Total 30'}]}));",
+        "  process.exit(0);",
+        "}",
         "if (visual && stdin.includes('visual QA reviewer')) {",
         "  const images = args.flatMap((v,i) => v === '--image' ? [fs.readFileSync(args[i+1])] : []);",
         "  if (images.length !== 2 || images[0].readUInt32BE(16) !== 1440 || images[1].readUInt32BE(16) !== 390) process.exit(5);",
@@ -475,7 +487,11 @@ describe("worker smoke", () => {
         "  fs.writeFileSync(outputPath, JSON.stringify({desktop:[],mobile:[]}));",
         "  process.exit(0);",
         "}",
-        "if (visual && !isAnalysis) {",
+        "if (interactive && !isAnalysis) {",
+        "  fs.mkdirSync('site', {recursive:true});",
+        "  const price = repair && stdin.includes('Total 27') ? 10 : 9;",
+        "  fs.writeFileSync('site/index.html', '<!doctype html><label>Quantity<input id=q></label><button onclick=\"document.querySelector(&quot;output&quot;).innerText=&quot;Total &quot;+q.value*' + price + '\">Calculate</button><output></output>');",
+        "} else if (visual && !isAnalysis) {",
         "  const fixed = stdin.includes('горизонтальная прокрутка');",
         "  fs.mkdirSync('site', {recursive:true});",
         "  fs.writeFileSync('site/index.html', '<!doctype html><main style=width:' + (fixed ? '100%' : '900px') + '>Example</main>');",
@@ -497,7 +513,7 @@ describe("worker smoke", () => {
     try {
       const env = {
         NODE_ENV: "test",
-        ...(mode === "visual-qa" ? { VISUAL_QA_DIR: "site", VISUAL_QA_PATH: "/catalog" } : {}),
+        ...(visual ? { QA_SCENARIOS_ENABLED: String(interactive), VISUAL_QA_DIR: "site", VISUAL_QA_PATH: "/catalog" } : {}),
         TASK_TRACKER_PROVIDER: "internal",
         TASK_TRACKER_STORAGE: "memory",
         TASK_INTAKE_MODE: "standalone",
@@ -513,7 +529,7 @@ describe("worker smoke", () => {
         CODEX_CLI_ARGS_JSON: JSON.stringify([codexScriptPath]),
         TEST_COMMAND: `node -e "process.exit(0)"`,
         LINT_COMMAND: `node -e "process.exit(0)"`,
-        MAX_FIX_ATTEMPTS: "2",
+        MAX_FIX_ATTEMPTS: interactive ? "1" : "2",
         WORKER_ID: "worker-1",
         WORKER_RUN_ONCE: "true",
       };
@@ -554,6 +570,24 @@ describe("worker smoke", () => {
 
       const outcome = await orchestrator.runOnce();
       const task = await taskTracker.getTask(taskId);
+      if (mode === "qa-repair") {
+        expect(task.qualityGateRuns.map(run => run.status)).toEqual(["failed", "passed"]);
+        expect(readFileSync(join(workspace, "plan-calls"), "utf8")).toBe("x");
+        expect((await taskTracker.listTasks()).filter(t => t.proposal)).toHaveLength(0);
+      }
+      if (mode === "qa-defect") {
+        expect(task.status).toBe("failed");
+        expect(readFileSync(join(workspace, "plan-calls"), "utf8")).toBe("x");
+        expect(task.qualityGateRuns.map(run => run.status)).toEqual(["failed", "failed"]);
+        expect(mockServer.mergeRequests).toHaveLength(0);
+        const proposals = (await taskTracker.listTasks()).filter(t => t.proposal?.proposedBy === "functional_qa");
+        expect(proposals).toHaveLength(1);
+        expect(proposals[0]?.status).toBe("triage");
+        expect(proposals[0]?.description).toContain("Total 30");
+        expect(proposals[0]?.description).toContain("Total 27");
+        expect(task.events.find(e => e.kind === "qa_defect_proposed")?.payload?.proposalId).toBe(proposals[0]?.id);
+        return;
+      }
 
       expect(outcome).toBe("processed");
       expect(readFileSync(join(repoPath, "internal-output.txt"), "utf8")).toContain(
@@ -621,7 +655,7 @@ describe("worker smoke", () => {
         mockServer.server.close((error) => (error ? reject(error) : resolve())),
       );
     }
-  }, SMOKE_TEST_TIMEOUT_MS);
+  }, 60_000);
 
   it("processes a Yandex-sourced internal task and exports compact Yandex digests", async () => {
     const workspace = createTempWorkspace();

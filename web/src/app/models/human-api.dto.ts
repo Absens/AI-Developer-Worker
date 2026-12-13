@@ -144,6 +144,7 @@ export interface LeaseDto {
 }
 
 export interface ValidationSummaryDto {
+  gates?: { id: string; status: string; diagnostic: string }[];
   id?: string;
   workerId?: string;
   status: string;

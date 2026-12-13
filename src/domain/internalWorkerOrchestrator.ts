@@ -1,3 +1,5 @@
+import { proposeQaDefects } from "./qaDefects.js";
+import type { QaSession } from "./qaScenarios.js";
 import { reviewAndPush } from "./independentReviewer.js";
 import { answerToQuestion, latestUnambiguousQuestion } from "./taskTracker/clarification.js";
 import type {
@@ -994,7 +996,8 @@ export class InternalWorkerOrchestrator {
 
     await this.taskTracker.setStatus(task.id, "validating", "Internal task validation started.");
     await this.workflow.recordTaskStep(task.id, { kind: "validate", status: "running" });
-    let validation = await this.validateRepositoryState(context, task);
+    const qaSession: QaSession = {};
+    let validation = await this.validateRepositoryState(context, task, qaSession);
     if (!validation.changed) {
       await this.recordFailureMemory(context, {
         issue,
@@ -1061,10 +1064,14 @@ export class InternalWorkerOrchestrator {
         outputSummary: implementationSummary,
       });
       await this.taskTracker.setStatus(task.id, "validating", "Re-running validation after fix.");
-      validation = await this.validateRepositoryState(context, task);
+      validation = await this.validateRepositoryState(context, task, qaSession);
     }
 
     if (!isValidationSuccessful(validation)) {
+      if (validation.gates.some(g => g.id === "qa_scenarios" && g.status === "failed")) {
+        await this.assertExecutionLease(task.id);
+        await proposeQaDefects(this.taskTracker, task, qaSession);
+      }
       await this.recordFailureMemory(context, {
         issue,
         failureKind: "validation_exhausted",
@@ -1184,7 +1191,8 @@ export class InternalWorkerOrchestrator {
 
       await this.taskTracker.setStatus(task.id, "validating", "Internal review fix validation started.");
       await this.workflow.recordTaskStep(task.id, { kind: "validate", status: "running" });
-      let validation = await this.validateRepositoryState(context, task);
+      const qaSession: QaSession = {};
+      let validation = await this.validateRepositoryState(context, task, qaSession);
       let attempt = 0;
       while (!isValidationSuccessful(validation) && attempt < context.config.maxReviewFixAttempts) {
         attempt += 1;
@@ -1228,10 +1236,14 @@ export class InternalWorkerOrchestrator {
           return true;
         }
         await this.taskTracker.setStatus(task.id, "validating", "Re-running validation after review fix.");
-        validation = await this.validateRepositoryState(context, task);
+        validation = await this.validateRepositoryState(context, task, qaSession);
       }
 
       if (!isValidationSuccessful(validation)) {
+        if (validation.gates.some(g => g.id === "qa_scenarios" && g.status === "failed")) {
+          await this.assertExecutionLease(task.id);
+          await proposeQaDefects(this.taskTracker, task, qaSession);
+        }
         await this.recordFailureMemory(context, {
           issue,
           failureKind: "review_validation_exhausted",
@@ -1648,6 +1660,7 @@ export class InternalWorkerOrchestrator {
   private async validateRepositoryState(
     context: InternalExecutionContext,
     task: TaskRecord,
+    qaSession: QaSession,
   ): Promise<ValidationResult> {
     const taskId = task.id;
     await this.recordWorkflowEvent(context, taskId, {
@@ -1674,7 +1687,7 @@ export class InternalWorkerOrchestrator {
     }
     await this.assertExecutionLease(taskId);
     const gates = await runQualityGates(context.config, {
-      codex: context.codex, task,
+      codex: context.codex, task, qaSession,
       cwd: context.config.repoPath,
       logger: this.logger,
     });

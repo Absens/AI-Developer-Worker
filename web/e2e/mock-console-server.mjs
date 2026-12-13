@@ -497,6 +497,7 @@ const taskDetail = (task) => ({
           workerId: 'worker-1',
           status: 'passed',
           summary: 'Tests passed.',
+          gates: [{ id: 'qa_scenarios', status: 'passed', diagnostic: 'Расчёт корзины · /cart\nПройдено' }],
           createdAt: fixedNow,
         }
       : undefined,
