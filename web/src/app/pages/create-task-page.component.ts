@@ -64,8 +64,12 @@ const tagListValidator = (control: AbstractControl<string>): ValidationErrors | 
   return invalid ? { tagList: true } : null;
 };
 
+// Keep prose intact, just like the draft editor. Only tags and components use commas.
+const listLines = (value: string): string[] =>
+  value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+
 const listTextValidator = (control: AbstractControl<string>): ValidationErrors | null => {
-  const malformed = splitListInput(control.value).some((entry) => entry.length < 3);
+  const malformed = listLines(control.value).some((entry) => entry.length < 3);
   return malformed ? { listText: true } : null;
 };
 
@@ -86,92 +90,92 @@ const listTextValidator = (control: AbstractControl<string>): ValidationErrors |
       <header class="page__header">
         <div>
           <h1>Новая задача</h1>
-          <p>Сохраните черновик или отправьте задачу в очередь исполнения.</p>
+          <p>Опишите задачу и выберите, когда команда сможет начать работу.</p>
         </div>
         <a class="back-link" routerLink="/"><i class="pi pi-arrow-left" aria-hidden="true"></i> К задачам</a>
       </header>
 
       @if (!canCreateTask()) {
-        <p-message data-testid="create-unauthorized" severity="warn" text="Текущая сессия не может создавать задачи." />
+        <p-message data-testid="create-unauthorized" severity="warn" text="У вас нет прав на создание задач." />
       }
 
-      <form class="surface create-form" data-testid="create-form" [formGroup]="form" (ngSubmit)="createDraft()">
-        @if (managedMode()) {
-          @if (canCreateTask()) {
-            <div class="field">
-              <label class="field-label" id="create-project-label" for="create-project">Репозиторий *</label>
-              @switch (catalogStatus()) {
-                @case ('loading') {
-                  <p class="muted field-note" role="status">Загружаем репозитории…</p>
-                }
-                @case ('error') {
-                  <div class="catalog-state">
-                    <p-message severity="error" text="Не удалось загрузить репозитории." />
-                    <button pButton type="button" label="Повторить" severity="secondary" data-testid="create-retry-catalog" (click)="retryCatalog()"></button>
-                  </div>
-                }
-                @case ('ready') {
-                  @if (managedProjects().length) {
-                    <p-select
-                      data-testid="managed-project-select"
-                      inputId="create-project"
-                      ariaLabelledBy="create-project-label"
-                      formControlName="repositoryName"
-                      [options]="managedProjects()"
-                      optionLabel="optionLabel"
-                      optionValue="id"
-                      placeholder="Выберите репозиторий"
-                      required
-                      [filter]="true"
-                      filterBy="name,repositoryPath,gitlabHost,address"
-                      filterPlaceholder="Поиск по имени или адресу"
-                      ariaFilterLabel="Поиск репозитория"
-                      emptyFilterMessage="Репозитории не найдены"
-                      [resetFilterOnHide]="true"
-                    >
-                      <ng-template #selectedItem let-project>
-                        <span class="repository-selected">{{ project.name }}</span>
-                      </ng-template>
-                      <ng-template #item let-project>
-                        <div class="repository-option" [title]="project.optionLabel">
-                          <strong>{{ project.name }}</strong>
-                          @if (project.address) { <small>{{ project.address }}</small> }
-                          <small>Ветка {{ project.baseBranch }}</small>
-                        </div>
-                      </ng-template>
-                    </p-select>
-                    @if (selectedProject(); as project) {
-                      @if (project.address) {
-                        <small class="muted repository-line" [title]="project.address">{{ project.address }}</small>
-                      }
-                      <small class="muted repository-line" [title]="project.baseBranch">Базовая ветка {{ project.baseBranch }}</small>
-                    } @else if (unavailableRequestedProject()) {
-                      <small class="error-text" role="alert">Репозиторий из ссылки недоступен. Выберите другой.</small>
-                    } @else if (projectRequired()) {
-                      <small class="error-text" role="alert">Выберите репозиторий.</small>
-                    }
-                  } @else {
+      <form class="create-form" data-testid="create-form" [formGroup]="form" (ngSubmit)="createDraft()">
+        <section class="surface compose-panel" aria-labelledby="create-input-heading">
+          <h2 id="create-input-heading">Что нужно сделать</h2>
+          @if (managedMode()) {
+            @if (canCreateTask()) {
+              <div class="field">
+                <label class="field-label" id="create-project-label" for="create-project">Репозиторий *</label>
+                @switch (catalogStatus()) {
+                  @case ('loading') {
+                    <p class="muted field-note" role="status">Загружаем репозитории…</p>
+                  }
+                  @case ('error') {
                     <div class="catalog-state">
-                      @if (unavailableRequestedProject()) {
-                        <small class="error-text" role="alert">Репозиторий из ссылки недоступен.</small>
-                      }
-                      <p class="muted field-note" role="status">Для создания задачи нужен включённый проект с применёнными настройками.</p>
-                      @if (canManageSettings()) {
-                        <a routerLink="/settings" class="back-link">Открыть настройки проектов</a>
-                      } @else {
-                        <p class="muted field-note">Попросите администратора включить проект.</p>
-                      }
+                      <p-message severity="error" text="Не удалось загрузить репозитории." />
+                      <button pButton type="button" label="Повторить" severity="secondary" data-testid="create-retry-catalog" (click)="retryCatalog()"></button>
                     </div>
                   }
+                  @case ('ready') {
+                    @if (managedProjects().length) {
+                      <p-select
+                        data-testid="managed-project-select"
+                        inputId="create-project"
+                        ariaLabelledBy="create-project-label"
+                        formControlName="repositoryName"
+                        [options]="managedProjects()"
+                        optionLabel="optionLabel"
+                        optionValue="id"
+                        placeholder="Выберите репозиторий"
+                        required
+                        [filter]="true"
+                        filterBy="name,repositoryPath,gitlabHost,address"
+                        filterPlaceholder="Поиск по имени или адресу"
+                        ariaFilterLabel="Поиск репозитория"
+                        emptyFilterMessage="Репозитории не найдены"
+                        [resetFilterOnHide]="true"
+                      >
+                        <ng-template #selectedItem let-project>
+                          <span class="repository-selected">{{ project.name }}</span>
+                        </ng-template>
+                        <ng-template #item let-project>
+                          <div class="repository-option" [title]="project.optionLabel">
+                            <strong>{{ project.name }}</strong>
+                            @if (project.address) { <small>{{ project.address }}</small> }
+                            <small>Ветка {{ project.baseBranch }}</small>
+                          </div>
+                        </ng-template>
+                      </p-select>
+                      @if (selectedProject(); as project) {
+                        @if (project.address) {
+                          <small class="muted repository-line" [title]="project.address">{{ project.address }}</small>
+                        }
+                        <small class="muted repository-line" [title]="project.baseBranch">Базовая ветка {{ project.baseBranch }}</small>
+                      } @else if (unavailableRequestedProject()) {
+                        <small class="error-text" role="alert">Репозиторий из ссылки недоступен. Выберите другой.</small>
+                      } @else if (projectRequired()) {
+                        <small class="error-text" role="alert">Выберите репозиторий.</small>
+                      }
+                    } @else {
+                      <div class="catalog-state">
+                        @if (unavailableRequestedProject()) {
+                          <small class="error-text" role="alert">Репозиторий из ссылки недоступен.</small>
+                        }
+                        <p class="muted field-note" role="status">Для создания задачи нужен включённый проект с применёнными настройками.</p>
+                        @if (canManageSettings()) {
+                          <a routerLink="/settings" class="back-link">Открыть настройки проектов</a>
+                        } @else {
+                          <p class="muted field-note">Попросите администратора включить проект.</p>
+                        }
+                      </div>
+                    }
+                  }
                 }
-              }
-            </div>
+              </div>
+            }
+          } @else {
+            <label class="field"><span>Репозиторий</span><input pInputText data-testid="create-repository" formControlName="repositoryName" placeholder="developer" /></label>
           }
-        } @else {
-          <label class="field"><span>Репозиторий</span><input pInputText data-testid="create-repository" formControlName="repositoryName" placeholder="developer" /></label>
-        }
-
-        <div class="form-section">
           <div class="field">
             <label class="field-label" for="create-title">Название *</label>
             <input
@@ -195,7 +199,7 @@ const listTextValidator = (control: AbstractControl<string>): ValidationErrors |
               pTextarea
               id="create-description"
               data-testid="create-description"
-              rows="4"
+              rows="5"
               formControlName="description"
               placeholder="Что нужно изменить и каким должен быть результат?"
               aria-required="true"
@@ -206,9 +210,10 @@ const listTextValidator = (control: AbstractControl<string>): ValidationErrors |
               <small id="create-description-error" class="error-text">Укажите описание.</small>
             }
           </div>
-        </div>
+        </section>
 
-        <div class="form-section">
+        <section class="surface compose-panel" aria-labelledby="create-result-heading">
+          <h2 id="create-result-heading">Как проверить результат</h2>
           <div class="field">
             <label id="create-template-label" class="field-label" for="create-template">Шаблон задачи</label>
             <p-select
@@ -232,7 +237,7 @@ const listTextValidator = (control: AbstractControl<string>): ValidationErrors |
               pTextarea
               id="create-acceptance"
               data-testid="create-acceptance"
-              rows="3"
+              rows="6"
               formControlName="acceptanceCriteria"
               aria-describedby="create-acceptance-hint"
               [attr.aria-invalid]="hasError('acceptanceCriteria')"
@@ -241,15 +246,30 @@ const listTextValidator = (control: AbstractControl<string>): ValidationErrors |
               @if (hasError('acceptanceCriteria')) {
                 Каждый критерий должен содержать не меньше трёх символов.
               } @else {
-                По одному критерию на строку. Шаблон подставляет примеры, их можно изменить.
+                По одному критерию на строку. Замените примеры из шаблона своими условиями.
               }
             </small>
           </div>
-        </div>
+        </section>
 
-        <details class="advanced-fields" data-testid="create-advanced">
-          <summary>Дополнительные параметры</summary>
+        <details class="surface advanced-fields" data-testid="create-advanced">
+          <summary>Дополнительные параметры <small>Ограничения, риски, приоритет и теги</small></summary>
           <div class="advanced-fields__body">
+            <fieldset>
+              <legend>Контекст для команды</legend>
+              <p class="muted">Шаблон заполняет ограничения и риски. Уточните их при необходимости.</p>
+              <div class="field-grid create-fields">
+                @for (item of contextFields; track item.name) {
+                  <div class="field">
+                    <label class="field-label" [for]="item.id">{{ item.label }}</label>
+                    <textarea pTextarea [id]="item.id" [attr.data-testid]="item.id" rows="3" [formControlName]="item.name" placeholder="По одному пункту на строку" [attr.aria-invalid]="hasError(item.name)" [attr.aria-describedby]="hasError(item.name) ? item.id + '-error' : null"></textarea>
+                    @if (hasError(item.name)) {
+                      <small [id]="item.id + '-error'" class="error-text">Каждый пункт должен содержать не меньше трёх символов.</small>
+                    }
+                  </div>
+                }
+              </div>
+            </fieldset>
             @if (!managedMode()) {
               <fieldset>
                 <legend>Репозиторий и очередь</legend>
@@ -260,34 +280,28 @@ const listTextValidator = (control: AbstractControl<string>): ValidationErrors |
                 </div>
               </fieldset>
             }
-            <div class="field-grid create-fields">
-              <label class="field"><span>Приоритет</span><input pInputText data-testid="create-priority" formControlName="priority" placeholder="normal" /></label>
-              <label class="field"><span>Профиль промпта</span><input pInputText data-testid="create-prompt-profile" formControlName="promptProfileId" placeholder="frontend_ui_fix" /></label>
-              <label class="field"><span>Краткое описание для оператора</span><input pInputText data-testid="create-human-summary" formControlName="humanSummary" /></label>
-              <div class="field">
-                <label class="field-label" for="create-tags">Теги</label>
-                <input pInputText id="create-tags" data-testid="create-tags" formControlName="tags" placeholder="ai_dev,frontend" [attr.aria-invalid]="hasError('tags')" [attr.aria-describedby]="hasError('tags') ? 'create-tags-error' : null" />
-                @if (hasError('tags')) {
-                  <small id="create-tags-error" class="error-text">Используйте латинские буквы, цифры, точку, подчёркивание, двоеточие и дефис.</small>
-                }
-              </div>
-              <div class="field">
-                <label class="field-label" for="create-components">Компоненты</label>
-                <input pInputText id="create-components" data-testid="create-components" formControlName="components" placeholder="web,api" [attr.aria-invalid]="hasError('components')" [attr.aria-describedby]="hasError('components') ? 'create-components-error' : null" />
-                @if (hasError('components')) {
-                  <small id="create-components-error" class="error-text">Используйте латинские буквы, цифры, точку, подчёркивание, двоеточие и дефис.</small>
-                }
-              </div>
-              @for (item of contextFields; track item.name) {
+            <fieldset>
+              <legend>Параметры выполнения</legend>
+              <div class="field-grid create-fields">
+                <label class="field"><span>Приоритет</span><input pInputText data-testid="create-priority" formControlName="priority" placeholder="normal" /></label>
+                <label class="field"><span>Профиль промпта</span><input pInputText data-testid="create-prompt-profile" formControlName="promptProfileId" placeholder="frontend_ui_fix" /></label>
+                <label class="field"><span>Краткое описание для оператора</span><input pInputText data-testid="create-human-summary" formControlName="humanSummary" /></label>
                 <div class="field">
-                  <label class="field-label" [for]="item.id">{{ item.label }}</label>
-                  <textarea pTextarea [id]="item.id" [attr.data-testid]="item.id" rows="3" [formControlName]="item.name" placeholder="По одному пункту на строку" [attr.aria-invalid]="hasError(item.name)" [attr.aria-describedby]="hasError(item.name) ? item.id + '-error' : null"></textarea>
-                  @if (hasError(item.name)) {
-                    <small [id]="item.id + '-error'" class="error-text">Каждый пункт должен содержать не меньше трёх символов.</small>
+                  <label class="field-label" for="create-tags">Теги</label>
+                  <input pInputText id="create-tags" data-testid="create-tags" formControlName="tags" placeholder="ai_dev,frontend" [attr.aria-invalid]="hasError('tags')" [attr.aria-describedby]="hasError('tags') ? 'create-tags-error' : null" />
+                  @if (hasError('tags')) {
+                    <small id="create-tags-error" class="error-text">Используйте латинские буквы, цифры, точку, подчёркивание, двоеточие и дефис.</small>
                   }
                 </div>
-              }
-            </div>
+                <div class="field">
+                  <label class="field-label" for="create-components">Компоненты</label>
+                  <input pInputText id="create-components" data-testid="create-components" formControlName="components" placeholder="web,api" [attr.aria-invalid]="hasError('components')" [attr.aria-describedby]="hasError('components') ? 'create-components-error' : null" />
+                  @if (hasError('components')) {
+                    <small id="create-components-error" class="error-text">Используйте латинские буквы, цифры, точку, подчёркивание, двоеточие и дефис.</small>
+                  }
+                </div>
+              </div>
+            </fieldset>
           </div>
         </details>
 
@@ -296,14 +310,15 @@ const listTextValidator = (control: AbstractControl<string>): ValidationErrors |
             <p-message severity="error" [text]="message" />
           </div>
         }
-        <div class="action-bar create-actions">
+        <footer class="surface action-bar create-actions">
+          <small>Черновик можно изменить до отправки. Задачу из очереди команда сможет взять в работу сразу.</small>
           <button
             pButton
             type="button"
             data-testid="create-preview"
             icon="pi pi-eye"
             label="Предпросмотр"
-            severity="secondary"
+            [text]="true" severity="secondary"
             [disabled]="form.controls.title.invalid || form.controls.description.invalid || (managedMode() && !selectedProject())"
             (click)="openPreview()"
           ></button>
@@ -312,7 +327,7 @@ const listTextValidator = (control: AbstractControl<string>): ValidationErrors |
             type="submit"
             data-testid="create-draft"
             icon="pi pi-save"
-            label="Сохранить черновик"
+            label="В черновики" aria-label="Сохранить черновик"
             severity="secondary"
             [disabled]="!canSubmit()"
           ></button>
@@ -325,7 +340,7 @@ const listTextValidator = (control: AbstractControl<string>): ValidationErrors |
             [disabled]="!canSubmit()"
             (click)="createReady()"
           ></button>
-        </div>
+        </footer>
       </form>
     </section>
 
@@ -351,11 +366,21 @@ const listTextValidator = (control: AbstractControl<string>): ValidationErrors |
     </p-dialog>
   `,
   styles: [`
-    .create-page { width: 100%; max-width: 58rem; }
+    .create-page { width: 100%; max-width: 75rem; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+    .create-page .page__header p { margin-top: .35rem; }
     .back-link { color: var(--console-link); overflow-wrap: anywhere; }
     .back-link i { margin-inline-end: .25rem; }
-    .create-form { display: grid; gap: 1.25rem; padding: clamp(1rem, 2.4vw, 1.75rem); min-width: 0; }
-    .form-section, .advanced-fields__body { display: grid; gap: 1rem; }
+    .create-form { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; min-width: 0; }
+    .compose-panel, .advanced-fields__body { display: grid; gap: 1rem; align-content: start; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+    .compose-panel h2 { font-size: 1.1rem; margin: 0; }
+    .create-form small { overflow-wrap: anywhere; }
+    .create-form small:not(.error-text) { color: var(--console-muted); }
+    .advanced-fields, .create-submit-error, .create-actions { grid-column: 1/-1; }
+    .advanced-fields summary { cursor: pointer; font-weight: 650; }
+    .advanced-fields summary small { margin-inline-start: .55rem; font-weight: 400; }
+    .advanced-fields__body { border-top: 1px solid var(--console-border); margin-top: 1rem; padding-top: 1rem; }
+    .advanced-fields p { margin: 0 0 .75rem; }
+    .field input, .field textarea, .field p-select { scroll-margin-block-end: 8rem; }
     .field-note { margin: 0; }
     .repository-option { display: grid; min-width: 0; max-width: 100%; gap: .125rem; }
     .repository-option > *, .repository-line, .repository-selected {
@@ -368,15 +393,22 @@ const listTextValidator = (control: AbstractControl<string>): ValidationErrors |
     .create-form textarea { resize: vertical; }
     .create-form fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
     .create-form legend { font-weight: 650; padding: 0; margin-block-end: .5rem; }
-    .advanced-fields { border-block: 1px solid var(--console-border); }
-    .advanced-fields summary { padding: .75rem 0; cursor: pointer; font-weight: 650; }
-    .advanced-fields__body { padding-block-end: 1rem; }
-    .create-actions { justify-content: flex-end; }
-    .create-actions [data-testid="create-preview"] { margin-inline-end: auto; }
+    .create-actions { justify-content: flex-end; gap: 8px; }
+    .create-actions small { flex: 1 1 13rem; }
+    @media (max-width: 980px) {
+      .create-form { grid-template-columns: minmax(0, 1fr); }
+      .create-actions small { flex-basis: 100%; }
+    }
     @media (max-width: 640px) {
       .create-page .page__header, .create-fields { grid-template-columns: minmax(0, 1fr); }
-      .create-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
-      .create-actions [data-testid="create-preview"] { margin: 0; }
+      .create-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 8px; gap: 6px; }
+      .create-actions small { display: none; }
+      .create-actions button { padding: .6rem .2rem; font-size: .83rem; justify-content: center; }
+      .create-actions [data-testid="create-ready"] { grid-column: 1/-1; font-size: .94rem; }
+      .advanced-fields summary small { display: block; margin: .25rem 0 0; }
+    }
+    @media (max-width: 640px) and (min-height: 580px) {
+      .create-actions { position: sticky; bottom: max(4px, env(safe-area-inset-bottom)); z-index: 1; box-shadow: 0 4px 18px #172e3c18; }
     }
   `],
 })
@@ -410,52 +442,52 @@ export class CreateTaskPageComponent {
 
   protected readonly templates: TemplateOption[] = [
     {
-      label: 'Backend endpoint',
+      label: 'Сервер и API',
       value: 'backend_endpoint',
-      description: 'Работа с API, обработчиком, валидацией, авторизацией или хранением данных.',
-      acceptanceCriteria: ['Пути успеха и ошибки endpoint покрыты.', 'Поведение авторизации проверено.'],
-      constraints: ['Сохранять существующие публичные контракты, если явно не указано обратное.'],
-      riskFactors: ['Обратно несовместимое поведение API.', 'Недостающая валидация или авторизация.'],
+      description: 'Обработка запросов, доступ к данным и проверка прав.',
+      acceptanceCriteria: ['Проверены успешные запросы и обработка ошибок.', 'Проверены права доступа.'],
+      constraints: ['Сохранить совместимость публичного API, если задача не требует обратного.'],
+      riskFactors: ['Нарушение совместимости API.', 'Недостаточная проверка данных или прав доступа.'],
     },
     {
-      label: 'Frontend UI',
+      label: 'Интерфейс',
       value: 'frontend_ui_fix',
-      description: 'Работа с компонентом, layout, доступностью или UI-сценарием.',
-      acceptanceCriteria: ['Затронутое состояние UI отображается корректно.', 'Адаптивность и интерактивные состояния проверены.'],
-      constraints: ['Следовать существующей дизайн-системе и паттернам компонентов.'],
-      riskFactors: ['Визуальная регрессия в соседних состояниях.', 'Регрессии клавиатуры или фокуса.'],
+      description: 'Компоненты, вёрстка, доступность и поведение экранов.',
+      acceptanceCriteria: ['Обновлённый экран корректно отображается на компьютере и телефоне.', 'Все действия доступны с клавиатуры.'],
+      constraints: ['Использовать существующие компоненты и дизайн-систему проекта.'],
+      riskFactors: ['Нарушение вёрстки соседних экранов.', 'Потеря фокуса при навигации с клавиатуры.'],
     },
     {
       label: 'Только тесты',
       value: 'tests_only',
-      description: 'Точечные тесты без production-изменений, кроме случаев, когда обнаружен реальный дефект.',
-      acceptanceCriteria: ['Ожидаемое поведение покрыто тестами.', 'Точечные и широкие проверки проходят.'],
-      constraints: ['Не менять production-код, если это не нужно для исправления реального падающего поведения.'],
-      riskFactors: ['Хрупкие проверки, привязанные к деталям реализации.'],
+      description: 'Проверка поведения приложения и граничных случаев.',
+      acceptanceCriteria: ['Тесты проверяют ожидаемое поведение.', 'Новые и существующие проверки проходят.'],
+      constraints: ['Менять код приложения только для устранения подтверждённого дефекта.'],
+      riskFactors: ['Тесты зависят от деталей реализации.'],
     },
     {
       label: 'Рефакторинг',
       value: 'refactor',
-      description: 'Очистка или извлечение без изменения поведения.',
-      acceptanceCriteria: ['Поведение сохранено.', 'Релевантные проверки проходят после рефакторинга.'],
-      constraints: ['Ограничить изменения запрошенной подсистемой.'],
-      riskFactors: ['Смещение поведения, скрытое структурными изменениями.'],
+      description: 'Изменение структуры кода с сохранением поведения.',
+      acceptanceCriteria: ['Поведение приложения сохранено.', 'Проверки затронутых модулей проходят.'],
+      constraints: ['Ограничить изменения указанной подсистемой.'],
+      riskFactors: ['Непреднамеренное изменение поведения.'],
     },
     {
       label: 'Обновление зависимостей',
       value: 'dependency_update',
-      description: 'Изменения manifest и lockfile зависимостей.',
-      acceptanceCriteria: ['Manifest и lockfile согласованы.', 'Сборка и тесты проходят с обновленными зависимостями.'],
-      constraints: ['Не включать несвязанный churn зависимостей.'],
-      riskFactors: ['Поломки транзитивных зависимостей.', 'Изменения runtime-совместимости.'],
+      description: 'Обновление библиотек и зафиксированных версий пакетов.',
+      acceptanceCriteria: ['Список зависимостей и файл версий согласованы.', 'Сборка и тесты проходят с обновлёнными зависимостями.'],
+      constraints: ['Обновить только связанные с задачей зависимости.'],
+      riskFactors: ['Несовместимость косвенных зависимостей или среды выполнения.'],
     },
     {
       label: 'Документация',
       value: 'documentation',
-      description: 'Readme, runbook или пользовательская документация.',
-      acceptanceCriteria: ['Команды и имена конфигурации соответствуют репозиторию.', 'Документация краткая и применимая.'],
-      constraints: ['Не менять runtime-код, если это не нужно для проверки документации.'],
-      riskFactors: ['Устаревшие примеры команд.', 'Расхождение документации с поведением кода.'],
+      description: 'Инструкции для пользователей или команды разработки.',
+      acceptanceCriteria: ['Команды и параметры соответствуют репозиторию.', 'Примеры проверены.'],
+      constraints: ['Менять код приложения только при необходимости для проверки документации.'],
+      riskFactors: ['Устаревшие команды и расхождения с поведением приложения.'],
     },
   ];
 
@@ -581,9 +613,13 @@ export class CreateTaskPageComponent {
       { label: 'Репозиторий', value: repositoryLabel },
       { label: 'Базовая ветка', value: project?.baseBranch || payload.baseBranch || 'По умолчанию' },
       { label: 'Очередь', value: project?.queue || payload.queue || 'Не назначена' },
-      { label: 'Тип задачи', value: payload.taskType || 'Не указан' },
+      { label: 'Шаблон', value: this.selectedTemplate()?.label || payload.taskType || 'Не указан' },
+      { label: 'Приоритет', value: payload.priority || 'По умолчанию' },
+      { label: 'Профиль промпта', value: payload.promptProfileId || 'По умолчанию' },
+      { label: 'Краткое описание', value: payload.humanSummary || 'Нет' },
+      { label: 'Компоненты', value: payload.components?.join(', ') || 'Нет' },
       { label: 'Теги', value: tags.join('\n') || 'Нет' },
-      { label: 'Критерии приемки', value: payload.acceptanceCriteria?.join('\n') || 'Нет' },
+      { label: 'Критерии приёмки', value: payload.acceptanceCriteria?.join('\n') || 'Нет' },
       { label: 'Ограничения', value: payload.constraints?.join('\n') || 'Нет' },
       { label: 'Риски', value: payload.riskFactors?.join('\n') || 'Нет' },
       { label: 'Недостающий контекст', value: payload.missingContext?.join('\n') || 'Нет' },
@@ -665,10 +701,10 @@ export class CreateTaskPageComponent {
       ...(optional(value.priority) ? { priority: optional(value.priority) } : {}),
       tags: splitListInput(value.tags),
       components: splitListInput(value.components),
-      acceptanceCriteria: splitListInput(value.acceptanceCriteria),
-      constraints: splitListInput(value.constraints),
-      riskFactors: splitListInput(value.riskFactors),
-      missingContext: splitListInput(value.missingContext),
+      acceptanceCriteria: listLines(value.acceptanceCriteria),
+      constraints: listLines(value.constraints),
+      riskFactors: listLines(value.riskFactors),
+      missingContext: listLines(value.missingContext),
       taskType: value.taskType,
       promptProfileId: value.promptProfileId.trim() || value.taskType,
     };

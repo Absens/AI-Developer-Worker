@@ -69,9 +69,12 @@ export class QualityCenterComponent {
   readonly cards = computed(() => (Object.keys(stateLabels) as QualityState[]).map(state => ({
     state, count: this.filtered().filter(t => t.state === state).length,
   })));
-  readonly tasks = computed(() => this.filtered().filter(t => !this.state() || t.state === this.state()));
+  readonly tasks = computed(() => this.filtered()
+    .filter(t => !this.state() || t.state === this.state())
+    .sort((a, b) => Number(b.status === 'human_testing') - Number(a.status === 'human_testing')));
   readonly review = computed(() => this.report()?.reviews.find(r => r.current));
   readonly validation = computed(() => this.report()?.attempts.find(a => a.current));
+  readonly skipped = computed(() => this.validation()?.gates.filter(g => g.status === 'skipped').length ?? 0);
   readonly previousAttempts = computed(() => this.report()?.attempts.filter(a => !a.current) ?? []);
   readonly previousReviews = computed(() => this.report()?.reviews.filter(r => !r.current) ?? []);
 
@@ -152,6 +155,13 @@ export class QualityCenterComponent {
     this.reason = '';
     this.decision.set(decision);
     if (decision) requestAnimationFrame(() => document.getElementById('quality-reason')?.focus());
+  }
+
+  dismiss() {
+    const action = this.decision();
+    if (!action || this.sending()) return;
+    this.choose(null);
+    requestAnimationFrame(() => document.getElementById(this.error() ? 'quality-refresh' : 'quality-' + action)?.focus());
   }
 
   confirm() {

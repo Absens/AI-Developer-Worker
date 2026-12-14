@@ -29,6 +29,7 @@ const requiredText: ValidatorFn = (control) => String(control.value).trim() ? nu
       [style]="{ width: 'min(640px, 94vw)' }"
     >
       <form class="draft-form" [formGroup]="form" (ngSubmit)="submit()" data-testid="draft-editor">
+        <p class="muted">Сохранение обновит черновик. Отправить его в очередь можно в карточке задачи.</p>
         @if (stale()) {
           <p-message severity="warn"
             text="Задача уже изменилась. Скопируйте свои правки и откройте актуальный черновик."
@@ -40,23 +41,25 @@ const requiredText: ValidatorFn = (control) => String(control.value).trim() ? nu
         <label class="field" for="draft-title">
           <span>Название *</span>
           <input pInputText id="draft-title" data-testid="draft-title" formControlName="title" autofocus
+            [readonly]="saving()" [attr.aria-describedby]="showError('title') ? 'draft-title-error' : null"
             [attr.aria-invalid]="showError('title') || null" aria-required="true" />
           @if (showError('title')) {
-            <small class="error-text">Укажите название.</small>
+            <small id="draft-title-error" class="error-text">Укажите название.</small>
           }
         </label>
         <label class="field" for="draft-description">
           <span>Описание *</span>
           <textarea pTextarea id="draft-description" data-testid="draft-description" formControlName="description"
-            rows="5" [attr.aria-invalid]="showError('description') || null" aria-required="true"></textarea>
+            rows="4" [readonly]="saving()" [attr.aria-describedby]="showError('description') ? 'draft-description-error' : null"
+            [attr.aria-invalid]="showError('description') || null" aria-required="true"></textarea>
           @if (showError('description')) {
-            <small class="error-text">Укажите описание.</small>
+            <small id="draft-description-error" class="error-text">Укажите описание.</small>
           }
         </label>
         <label class="field" for="draft-criteria">
           <span>Критерии приёмки</span>
           <textarea pTextarea id="draft-criteria" data-testid="draft-criteria" formControlName="acceptanceCriteria"
-            rows="4" aria-describedby="draft-criteria-hint"></textarea>
+            rows="3" [readonly]="saving()" aria-describedby="draft-criteria-hint"></textarea>
           <small id="draft-criteria-hint" class="muted">По одному критерию на строку.</small>
         </label>
 
@@ -70,7 +73,11 @@ const requiredText: ValidatorFn = (control) => String(control.value).trim() ? nu
     </p-dialog>
   `,
   styles: `
-    .draft-form { display: grid; gap: 16px; }
+    .draft-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    .draft-form p { margin: 0; }
+    @media (max-width: 520px) {
+      .draft-form .action-bar button { width: 100%; justify-content: center; }
+    }
     .draft-form textarea { resize: vertical; min-height: 72px; }
     .draft-form .field { min-width: 0; }
   `,
