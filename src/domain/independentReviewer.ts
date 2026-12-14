@@ -101,6 +101,7 @@ interface ReviewInput {
   issue: Pick<TrackerIssue, "title" | "description">;
   acceptanceCriteria?: readonly string[];
   branch: string;
+  expectedCommit?: string;
   record(report: ReviewReport, message: string): Promise<void>;
   assertLease?(): Promise<void>;
 }
@@ -109,8 +110,19 @@ interface ReviewInput {
 export async function reviewAndPush(input: ReviewInput): Promise<void> {
   const { config, git, codex, branch, issue } = input;
   await input.assertLease?.();
-  if (!config.independentReviewerEnabled && !config.teamModeEnabled) return git.push(branch);
+  const needsReview = config.independentReviewerEnabled || config.teamModeEnabled;
+  if (!needsReview && input.expectedCommit === undefined) return git.push(branch);
   const commit = await git.getHeadSha();
+  if (input.expectedCommit !== undefined && (!shaPattern.test(commit) || commit !== input.expectedCommit)) {
+    throw new PermanentTaskError("Commit changed after validation. Publication stopped.");
+  }
+  if (!needsReview) {
+    if (await git.hasChanges() || await git.getCurrentBranch() !== branch) {
+      throw new PermanentTaskError("Repository changed after validation. Publication stopped.");
+    }
+    await input.assertLease?.();
+    return git.push(branch, commit);
+  }
   const base = await git.getReviewBaseSha?.();
   if (!base || !shaPattern.test(base) || !shaPattern.test(commit) || base === commit ||
       await git.hasChanges() || await git.getCurrentBranch() !== branch) {

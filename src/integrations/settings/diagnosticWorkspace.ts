@@ -68,18 +68,20 @@ async function copyRef(source: string, dest: string, ref: string): Promise<void>
 
 interface Blob { file: string; oid: string; size: number; mode: number }
 
-async function exportTree(source: string, branch: string, gitDir: string, work: string, limit: Limit) {
+async function exportTree(source: string, selection: { branch: string } | { tree: string }, gitDir: string, work: string, limit: Limit) {
   const repo = join(source, ".git");
   if (!(await lstat(repo)).isDirectory()) throw invalid();
   const objects = join(repo, "objects");
   await checkObjects(objects, limit);
-  const ref = "refs/remotes/origin/" + branch;
+  const ref = "branch" in selection ? "refs/remotes/origin/" + selection.branch : undefined;
   // Give Git an inert metadata directory, with no hooks, attributes, remotes or
   // index. Git resolves loose and packed references, including after git gc.
   await mkdir(join(gitDir, "refs"), { recursive: true });
   await writeFile(join(gitDir, "HEAD"), "ref: refs/heads/unused\n");
-  await copyRef(repo, gitDir, "packed-refs");
-  await copyRef(repo, gitDir, ref);
+  if (ref) {
+    await copyRef(repo, gitDir, "packed-refs");
+    await copyRef(repo, gitDir, ref);
+  }
   const env = {
     PATH: "/usr/local/bin:/usr/bin:/bin", GIT_DIR: gitDir, GIT_OBJECT_DIRECTORY: objects,
     GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ALLOW_PROTOCOL: "",
@@ -93,14 +95,16 @@ async function exportTree(source: string, branch: string, gitDir: string, work: 
     command.child.stdin?.end(input);
     return (await command).stdout;
   }
-  const lookup = () => git(["show-ref", "--verify", "--hash", ref]);
+  const lookup = () => "tree" in selection
+    ? git(["rev-parse", "--verify", selection.tree + "^{tree}"])
+    : git(["show-ref", "--verify", "--hash", ref!]);
   const sha = (await lookup().catch(async () => {
     // A SHA-256 repository needs its object format specified in the private config.
     await writeFile(join(gitDir, "config"), "[core]\nrepositoryFormatVersion = 1\n[extensions]\nobjectFormat = sha256\n");
     return lookup();
   })).toString().trim();
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) throw invalid();
-  const tree = await git(["ls-tree", "-rlz", sha + "^{commit}", "--"]);
+  const tree = await git(["ls-tree", "-rlz", sha + ("tree" in selection ? "^{tree}" : "^{commit}"), "--"]);
   const entries = new TextDecoder("utf-8", { fatal: true }).decode(tree).split("\0");
   if (entries.pop() !== "" || entries.length > 50_000) throw invalid();
 
@@ -256,6 +260,18 @@ export async function withDiagnosticWorkspace<T>(source: string, baseBranch: str
   if (typeof baseBranch !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,199}$/.test(baseBranch) || baseBranch === "HEAD" ||
       baseBranch.includes("..") || baseBranch.endsWith(".") ||
       baseBranch.split("/").some(part => !part || part.startsWith(".") || part.endsWith(".lock"))) throw invalid();
+  return withSnapshot(source, { branch: baseBranch }, run);
+}
+
+/** An uncommitted candidate tree from a private Git index, including new, non-ignored files. */
+export async function withGitTreeWorkspace<T>(source: string, tree: string, run: (path: string) => Promise<T>): Promise<T> {
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree)) throw invalid();
+  return withSnapshot(source, { tree }, run);
+}
+
+async function withSnapshot<T>(
+  source: string, selection: { branch: string } | { tree: string }, run: (path: string) => Promise<T>,
+): Promise<T> {
   const temp = await realpath(tmpdir());
   await checkDirectory(source);
   if (temp === source || inside(source, temp)) throw invalid();
@@ -266,7 +282,7 @@ export async function withDiagnosticWorkspace<T>(source: string, baseBranch: str
     try {
       const limit = new Limit();
       await mkdir(work);
-      await exportTree(source, baseBranch, metadata, work, limit);
+      await exportTree(source, selection, metadata, work, limit);
       await rm(metadata, { recursive: true, force: true });
       await copyFiles(source, work, limit, true);
       limit.remaining();
