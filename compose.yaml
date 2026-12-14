@@ -30,6 +30,7 @@ services:
     env_file:
       - .env
     environment:
+      AI_WORKSPACE_DIR: ${AI_WORKSPACE_DIR:-}
       CODEX_HOME: /codex-home
       HOST_CODEX_HOME_MOUNT: /host-codex
       REPO_PATH: /workspace/project
@@ -42,11 +43,13 @@ services:
     ports:
       - "9464:9464"
     volumes:
+      - ai-dialogues:/ai-dialogues
       - "${HOST_CODEX_HOME:?Set HOST_CODEX_HOME in .env}:/host-codex:ro"
       - "${TARGET_REPO_PATH:?Set TARGET_REPO_PATH in .env}:/workspace/project"
       - codex-home:/codex-home
     restart: unless-stopped
 
 volumes:
+  ai-dialogues:
   codex-home:
   tracker-postgres:
