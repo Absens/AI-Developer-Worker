@@ -10,6 +10,7 @@ import type {
   TaskStatus,
   TaskTrackerClient,
 } from "../../models/types.js";
+import { isRevisionLocked, requiresPremerge } from "../../domain/taskTracker/quality.js";
 import { mapTaskStatusToLogicalStatus } from "../../domain/taskTracker/index.js";
 import {
   formatDigestComment,
@@ -451,7 +452,11 @@ export class YandexBridge {
       task.title !== snapshot.title || task.description !== snapshot.description;
     const requiresReanalysis = humanInputChanged && isActiveContextStatus(task.status);
 
-    if (humanInputChanged) {
+    // The external snapshot has already been saved. Preserve the active review
+    // and import the new wording once rework returns the task to the queue.
+    if (humanInputChanged && isRevisionLocked(task)) {
+      this.logger.warn("Yandex update deferred while the acceptance plan is locked.", { taskId: task.id });
+    } else if (humanInputChanged) {
       updated = await this.options.taskTracker.updateTaskRevision(task.id, {
         owner: "external_source",
         author: EXTERNAL_ACTOR,
@@ -518,6 +523,7 @@ export class YandexBridge {
   ): Promise<TaskRecord> {
     if (
       snapshot.businessStatus !== "done" ||
+      requiresPremerge(task) ||
       task.status === "done" ||
       task.status === "failed" ||
       task.status === "cancelled"

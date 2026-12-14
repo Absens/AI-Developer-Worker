@@ -7,7 +7,7 @@ export class TaskNotFoundError extends Error {
 export class TaskWriteConflictError extends Error {
   constructor(
     readonly taskId: string,
-    readonly field: "status" | "revision" | "updatedAt" | "lease",
+    readonly field: "status" | "revision" | "updatedAt" | "lease" | "premerge",
     readonly expected: string | number,
     readonly actual: string | number,
   ) {

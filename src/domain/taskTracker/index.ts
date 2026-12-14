@@ -90,6 +90,7 @@ export type {
   ProposeTaskInput,
   QualityGateRun,
   QualityTask,
+  PremergeDecisionInput,
   RequestReworkInput,
   RejectProposalInput,
   ReleaseLeaseInput,

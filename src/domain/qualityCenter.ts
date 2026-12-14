@@ -1,3 +1,4 @@
+import { currentSubmission, latestEvent, premergeReport } from "./premerge.js";
 import type { QualityTask, TaskEvent, TaskRecord } from "./taskTracker/types.js";
 import { reviewAreas, type ReviewCheck } from "./independentReviewer.js";
 import { qualityGatesPassed } from "./qualityGates.js";
@@ -46,7 +47,12 @@ function assess(task: QualityTask) {
   const worker = (kind: string) => events.find(e => e.source === "worker_agent" && e.kind === kind);
   const published = worker("quality_published");
   const payload = published?.payload;
-  const merged = events.find(e => e.source === "gitlab_sync" && e.kind === "human_testing_started");
+  const submitted = currentSubmission(task);
+  const approved = latestEvent(task, "premerge_approved", "human")?.payload;
+  const beforeMerge = task.status === "review" && !!submitted;
+  const waiting = beforeMerge && (!approved || approved.commit !== submitted.commit ||
+    approved.validationId !== submitted.validationId || approved.revision !== revision || approved.iid !== submitted.iid);
+  const merged = events.find(e => e.source === "gitlab_sync" && (e.kind === "human_testing_started" || e.kind === "premerge_merged"));
   const last = newest(task.qualityGateRuns)[0];
   const run = last && latest && last.createdAt >= latest.createdAt ? last : undefined;
   const reviewed = worker("independent_review");
@@ -59,7 +65,7 @@ function assess(task: QualityTask) {
     (!published || published.createdAt <= stopped.createdAt);
   const released = task.status === "human_testing" || task.status === "done";
   const bound = Boolean(run && payload?.validationId === run.id && payload.revision === revision && sha(payload.commit));
-  const mergedSha = sha(merged?.payload?.sourceSha);
+  const mergedSha = sha(merged?.kind === "premerge_merged" ? merged.payload?.commit : merged?.payload?.sourceSha);
   const mismatch = released && Boolean(mergedSha && bound && payload?.commit !== mergedSha);
   const reviewMismatch = released && bound && payload?.reviewed === true && result?.commit !== payload.commit;
   const stale = released && Boolean((published && !bound) || (last && !run) || mismatch || reviewMismatch);
@@ -72,7 +78,19 @@ function assess(task: QualityTask) {
   if (failure) reasons.push("Проверка перед публикацией прервана.");
   if (result?.verdict === "request_changes") reasons.push("Ревьюер заблокировал изменения.");
   if (task.status === "failed" || task.status === "blocked") reasons.push("Выполнение задачи остановлено.");
+  if (submitted && task.status === "human_testing") {
+    reasons.push("MR слит без подтверждения принятой версии. Запросите доработку с новой проверкой.");
+  }
+  if (beforeMerge && (!bound || submitted.commit !== payload?.commit || submitted.validationId !== run?.id ||
+      !result || result.commit !== submitted.commit || result.checks.length !== reviewAreas.length)) {
+    reasons.push("Не подтверждена связь ревизии, проверок и независимого ревью с черновиком MR.");
+  }
+  if (beforeMerge && (!Array.isArray(submitted.criteria) || !submitted.criteria.length ||
+      submitted.criteria.some(c => c?.status === "failed"))) reasons.push("Не пройдены все обязательные критерии.");
   const blocked = reasons.length > 0;
+  if (waiting && Array.isArray(submitted.criteria) && submitted.criteria.some(c => c?.status === "manual")) {
+    reasons.push("Остались критерии для ручной проверки.");
+  }
   if (!run) reasons.push("Нет актуального прогона автоматических проверок.");
   if (released && (!mergedSha || !bound)) reasons.push("Нет подтверждения связи проверок с коммитом GitLab.");
   if (!result) reasons.push("Независимое ревью не зафиксировано.");
@@ -84,12 +102,12 @@ function assess(task: QualityTask) {
   const risks = new Set([...task.riskFactors, ...(bound ? items(payload?.riskFactors) : [])]);
   for (const factor of risks) reasons.push(text(factor, 300));
   const state = task.status === "done" ? "accepted" : blocked ? "blocked" :
-    !released ? "pending" : reasons.length ? "attention" : "ready";
+    !released && !waiting ? "pending" : reasons.length ? "attention" : "ready";
   const risk = blocked ? "high" : !run || !result || !bound || (released && !mergedSha) ? "unknown" :
     reasons.length ? "medium" : "low";
   return {
     summary: { id: task.id, title: text(task.title, 300), status: task.status,
-      repository: task.repositoryName ?? "", updatedAt: task.updatedAt, state },
+      repository: task.repositoryName ?? "", updatedAt: task.updatedAt, state, ...(beforeMerge ? { premergePending: waiting } : {}) },
     revision, reasons, risk, canAccept: task.status === "human_testing" && !!revision && !blocked,
     canRework: task.status === "human_testing" && !!revision,
     runId: stale ? undefined : run?.id, reviewId: stale ? undefined : currentReview?.id,
@@ -134,9 +152,20 @@ export function qualityReport(task: TaskRecord) {
   const request = newest(task.mergeRequests)[0];
   const mr = request?.mergeRequest;
   const elapsed = Date.parse(task.updatedAt) - Date.parse(task.createdAt);
+  const premerge = premergeReport(task);
+  if (premerge && !premerge.canApprove && !premerge.approved && !assessment.reasons.some(r => r.includes("обязательные критерии"))) {
+    assessment.reasons.push(premerge.preview?.available === false ? "Срок хранения предпросмотра истёк. Запросите новую проверку."
+      : "Для этой версии не хватает подтверждённых результатов. Требуется повторная проверка.");
+    summary.state = "blocked";
+    assessment.risk = "high";
+  }
+  const plan = latestEvent(task, "acceptance_plan")?.payload;
+  const criteria = plan?.revision === assessment.revision && Array.isArray(plan.criteria)
+    ? plan.criteria.map(item => text(item?.text)).filter(Boolean) : [];
   const feedback = newest(task.events.filter(e => e.kind === "rework_requested"))[0]?.message;
   return {
-    ...summary, ...assessment, attempts, reviews, criteria: [...task.acceptanceCriteria, ...(feedback ? [feedback] : [])].map(c => text(c)),
+    ...summary, ...assessment, attempts, reviews, ...(premerge ? { premerge } : {}),
+    criteria: criteria.length ? criteria : [...task.acceptanceCriteria, ...(feedback ? [feedback] : [])].map(c => text(c)),
     summary: text(reviews.find(r => r.current)?.summary || result?.finalMessage || task.humanSummary),
     usage: usageByModel(task), durationMs: elapsed >= 0 ? elapsed : undefined,
     fixes: workerEvents.filter(e => e.kind === "quality_fix_started").length +

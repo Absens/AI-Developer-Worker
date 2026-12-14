@@ -505,6 +505,29 @@ describe("Yandex bridge", () => {
     ]);
   });
 
+  it("keeps an active premerge review pinned despite external edits and a resolved status", async () => {
+    const source = new FakeYandexSource([issue()]);
+    const { bridge, tracker } = createBridge(source);
+    await bridge.importCandidates();
+    const task = (await tracker.findTaskByExternalRef(YANDEX_TRACKER_PROVIDER, "DEV-1"))!;
+    for (const stage of ["claimed", "analyzing", "implementing", "validating", "review"] as const) {
+      await tracker.setStatus(task.id, stage);
+    }
+    await tracker.appendEvent(task.id, {
+      source: "worker_agent", kind: "acceptance_plan", message: "Критерии зафиксированы.", payload: { revision: 1 },
+    });
+    source.snapshots = [issueToSnapshot(issue({
+      title: "Заголовок изменён", logicalStatus: "done", statusKey: "resolved", statusDisplay: "Решено",
+      updatedAt: "2026-04-28T11:00:00.000Z",
+    }), "2026-04-28T11:00:00.000Z")];
+    await bridge.importCandidates();
+    const current = await tracker.getTask(task.id);
+    expect(current.status).toBe("review");
+    expect(current.title).toBe(task.title);
+    expect(current.revisions).toHaveLength(1);
+    expect(current.events.some(e => e.kind === "task_completed")).toBe(false);
+  });
+
   it("marks an internal human_testing task done when Yandex becomes resolved", async () => {
     const source = new FakeYandexSource([issue()]);
     const { bridge, tracker } = createBridge(source);
