@@ -513,7 +513,13 @@ export interface TrackerIssueLink {
 
 export type TrackerOrgHeader = "X-Org-ID" | "X-Cloud-Org-ID";
 
+export interface ExecutionIsolation {
+  mode: "process" | "bubblewrap";
+  timeoutMs: number;
+}
+
 export interface AppConfig {
+  executionIsolation?: ExecutionIsolation;
   taskTracker?: TaskTrackerConfig;
   taskIntakeReview?: TaskIntakeReviewConfig;
   trackerToken: string;
@@ -687,6 +693,7 @@ export interface RepositoryProfile {
 }
 
 export interface GlobalWorkerConfig {
+  executionIsolation?: ExecutionIsolation;
   taskTracker?: TaskTrackerConfig;
   taskIntakeReview?: TaskIntakeReviewConfig;
   workerId: string;

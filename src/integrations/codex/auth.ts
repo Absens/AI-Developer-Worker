@@ -3,6 +3,8 @@ import { ConfigurationError } from "../../utils/errors.js";
 import { buildExecutionEnvironment } from "../../utils/executionEnvironment.js";
 import { Logger } from "../../utils/logger.js";
 import { runCommand } from "../../utils/shell.js";
+import { runCodexProbe } from "./isolation.js";
+import { assertExecutionIsolation, loadExecutionIsolation } from "../../utils/executorIsolation.js";
 
 export const getCodexShellEnv = (
   config: AppConfig,
@@ -16,8 +18,14 @@ export const assertCodexAuthenticated = async (
   config: AppConfig,
   logger: Logger,
 ): Promise<void> => {
+  const policy = config.executionIsolation ?? loadExecutionIsolation();
+  await assertExecutionIsolation(policy);
   const env = getCodexShellEnv(config);
   if (env.CODEX_API_KEY?.trim()) {
+    if (policy.mode === "bubblewrap") {
+      const probe = await runCodexProbe({ command: config.codexCliCommand, args: [...config.codexCliArgs, "--version"], cwd: config.repoPath, env }, policy);
+      if (probe.exitCode !== 0) throw new ConfigurationError("Codex CLI unavailable inside Bubblewrap.");
+    }
     logger.info("Using CODEX_API_KEY authentication for Codex CLI.");
     return;
   }
@@ -35,12 +43,13 @@ export const assertCodexAuthenticated = async (
     args: [...config.codexCliArgs, "login", "status"],
   });
 
-  const result = await runCommand({
+  const input = {
     command: config.codexCliCommand,
     args: [...config.codexCliArgs, "login", "status"],
     cwd: config.repoPath,
     env,
-  });
+  };
+  const result = await (policy.mode === "bubblewrap" ? runCodexProbe(input, policy) : runCommand(input));
 
   const combinedOutput = `${result.stdout}\n${result.stderr}`.trim();
 

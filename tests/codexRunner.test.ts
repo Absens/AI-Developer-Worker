@@ -137,9 +137,6 @@ describe("CliCodexRunner", () => {
       "--json",
       "--output-last-message",
       lastMessageFile,
-      "--base",
-      "main",
-      "--uncommitted",
       "--title",
       "[AI] DEV-1 implementation",
       "--model",
@@ -148,7 +145,7 @@ describe("CliCodexRunner", () => {
       "--ephemeral",
       "-",
     ]);
-    expect(readFileSync(stdinPath, "utf8")).toBe("Review this diff.");
+    expect(readFileSync(stdinPath, "utf8")).toBe('Compare with base "main" and include all uncommitted changes.\nReview this diff.');
     expect(execution.finalMessage).toContain("AI_SELF_REVIEW:");
     expect(execution.threadId).toBe("thread-review");
   });
@@ -466,6 +463,47 @@ describe("CliCodexRunner", () => {
         "read-only",
       ]),
     );
+  });
+
+  it("removes permission overrides and their values from global and resume arguments", async () => {
+    const root = createTempDir();
+    const script = join(root, "codex.cjs");
+    const capture = join(root, "args.json");
+    writeFileSync(script, [
+      "const fs = require('node:fs');",
+      "fs.readFileSync(0, 'utf8');",
+      "fs.writeFileSync('args.json', JSON.stringify(process.argv.slice(2)));",
+    ].join("\n"));
+    const unsafe = [
+      "--yolo", "--full-auto", "--approve-for-me", "--trust", "--dangerously-bypass-hook-trust",
+      "--add-dir", "/extra", "--add-dir=/extra-2", "--remote", "ws://localhost",
+      "--remote-auth-token-env=TOKEN", "-sdanger-full-access",
+      "-csandbox_mode=unsafe", "-c=permissions.extra=unsafe", "--config=sandbox_workspace_write.network_access=true",
+      "--config", 'profiles."dev"."sandbox-mode" = "unsafe"', "-c", 'profiles.dev={sandbox_mode="unsafe"}',
+      "-c", "approval_policy=unsafe", "-c", "shell_environment_policy.inherit=all",
+      "-c", "--dangerously-bypass-approvals-and-sandbox",
+    ];
+    const runner = new CliCodexRunner({
+      ...createConfig(root, process.execPath, [script, ...unsafe, '-cmodel_provider="sandboxed-local"']),
+      codexExecArgs: [...unsafe, "--config", 'model_reasoning_effort="low"'],
+    }, new Logger());
+    await runner.runResume("thread-1", "Continue.", undefined, { sandbox: "read-only" });
+
+    const args = JSON.parse(readFileSync(capture, "utf8")) as string[];
+    expect(args).toEqual([
+      '-cmodel_provider="sandboxed-local"', "exec", "--json", "--output-last-message", expect.any(String),
+      "-C", root, "--skip-git-repo-check", "--config", 'model_reasoning_effort="low"',
+      "--sandbox", "read-only", "resume", "thread-1",
+    ]);
+  });
+
+  it("refuses option terminators that would disable the sandbox argument", async () => {
+    const runner = new CliCodexRunner({
+      ...createConfig(createTempDir(), "unused-cli"),
+      codexExecArgs: ["--"],
+    }, new Logger());
+    await expect(runner.runInitial("Inspect.", undefined, { sandbox: "read-only" }))
+      .rejects.toThrow(/sandbox.*separator/);
   });
 
   it("passes image paths to resume codex exec runs", async () => {

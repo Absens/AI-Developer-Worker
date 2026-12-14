@@ -9,6 +9,7 @@ import {
   buildRepositoryRuntimeConfig,
   loadConfig,
   loadFleetConfig,
+  parseTelegramAssistantConfig,
   parseStatusMap,
 } from "../src/config.js";
 
@@ -184,6 +185,15 @@ describe("config", () => {
     expect(config.taskTracker).toEqual({ provider: "yandex" });
   });
 
+  it("pins deployment isolation when constructing repository runtimes", () => {
+    const env = baseFleetEnv();
+    const fleet = loadFleetConfig({ ...env, WORKER_EXECUTION_ISOLATION: "bubblewrap", WORKER_COMMAND_TIMEOUT_SECONDS: "42" });
+    const repository = buildRepositoryRuntimeConfig(fleet, fleet.repositories[0]!);
+    expect(repository.executionIsolation).toEqual({ mode: "bubblewrap", timeoutMs: 42_000 });
+    expect(() => loadFleetConfig({ ...env, WORKER_EXECUTION_ISOLATION: "unknown" })).toThrow("WORKER_EXECUTION_ISOLATION");
+    expect(() => loadConfig({ ...env, WORKER_COMMAND_TIMEOUT_SECONDS: "0" })).toThrow("WORKER_COMMAND_TIMEOUT_SECONDS");
+  });
+
   it("defaults Telegram assistant to disabled", () => {
     const config = loadFleetConfig(baseFleetEnv());
     expect(config.telegramAssistant).toEqual({
@@ -199,7 +209,7 @@ describe("config", () => {
       digitalTwin: {
         enabled: false,
         autoReplyEnabled: true,
-        fullAccess: true,
+        fullAccess: false,
         sessionTtlDays: 0,
         summaryRefreshMessageInterval: 20,
         maxRecentMessages: 20,
@@ -308,7 +318,39 @@ describe("config", () => {
     expect(config.telegramAssistant?.maxInboundMessageAgeSeconds).toBe(600);
   });
 
-  it("parses Telegram digital twin settings from env and config file", () => {
+  it("keeps Digital Twin read-only even with a permissive worker sandbox", () => {
+    const config = loadConfig({
+      ...baseFleetEnv(),
+      CODEX_SANDBOX: "danger-full-access",
+      TELEGRAM_DIGITAL_TWIN_ENABLED: "true",
+    });
+    expect(config.telegramAssistant?.digitalTwin).toMatchObject({ enabled: true, fullAccess: false });
+    expect(config.codexSandbox).toBe("danger-full-access");
+  });
+
+  it("rejects full access for Digital Twin in env and fleet, including preflight", () => {
+    const error = /read-only.*TELEGRAM_DIGITAL_TWIN_FULL_ACCESS.*digitalTwin\.fullAccess.*false/;
+    expect(() => loadFleetConfig({
+      ...baseFleetEnv(),
+      TELEGRAM_DIGITAL_TWIN_ENABLED: "true",
+      TELEGRAM_DIGITAL_TWIN_FULL_ACCESS: "true",
+    })).toThrow(error);
+    expect(() => parseTelegramAssistantConfig(
+      { WORKER_PREFLIGHT_ONLY: "true" },
+      { digitalTwin: { enabled: true, fullAccess: true } },
+    )).toThrow(error);
+  });
+
+  it("safely accepts dormant legacy flags and explicit false overrides", () => {
+    expect(parseTelegramAssistantConfig({ TELEGRAM_DIGITAL_TWIN_FULL_ACCESS: "true" }).digitalTwin)
+      .toMatchObject({ enabled: false, fullAccess: false });
+    expect(parseTelegramAssistantConfig(
+      { TELEGRAM_DIGITAL_TWIN_FULL_ACCESS: "false" },
+      { digitalTwin: { enabled: true, fullAccess: true } },
+    ).digitalTwin).toMatchObject({ enabled: true, fullAccess: false });
+  });
+
+  it("parses Telegram digital twin settings from env", () => {
     const config = loadFleetConfig({
       ...baseFleetEnv(),
       TELEGRAM_ASSISTANT_ENABLED: "true",
@@ -316,7 +358,7 @@ describe("config", () => {
       TELEGRAM_ALLOWED_USER_IDS: "101",
       TELEGRAM_DIGITAL_TWIN_ENABLED: "true",
       TELEGRAM_DIGITAL_TWIN_AUTO_REPLY_ENABLED: "false",
-      TELEGRAM_DIGITAL_TWIN_FULL_ACCESS: "true",
+      TELEGRAM_DIGITAL_TWIN_FULL_ACCESS: "false",
       TELEGRAM_DIGITAL_TWIN_SESSION_TTL_DAYS: "7",
       TELEGRAM_DIGITAL_TWIN_SUMMARY_REFRESH_MESSAGE_INTERVAL: "12",
       TELEGRAM_DIGITAL_TWIN_MAX_RECENT_MESSAGES: "8",
@@ -331,7 +373,7 @@ describe("config", () => {
     expect(config.telegramAssistant?.digitalTwin).toEqual({
       enabled: true,
       autoReplyEnabled: false,
-      fullAccess: true,
+      fullAccess: false,
       sessionTtlDays: 7,
       summaryRefreshMessageInterval: 12,
       maxRecentMessages: 8,

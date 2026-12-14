@@ -36,6 +36,7 @@ import type {
   WorkerTaskMode,
 } from "./models/types.js";
 import { parseObservabilityConfig } from "./observability/config.js";
+import { loadExecutionIsolation } from "./utils/executorIsolation.js";
 import { ConfigurationError } from "./utils/errors.js";
 import { sanitizeRepositoryKey } from "./utils/repositoryKey.js";
 
@@ -156,7 +157,7 @@ const DEFAULT_TELEGRAM_ASSISTANT_CONFIG: TelegramAssistantConfig = {
   digitalTwin: {
     enabled: false,
     autoReplyEnabled: true,
-    fullAccess: true,
+    fullAccess: false,
     sessionTtlDays: 0,
     summaryRefreshMessageInterval: 20,
     maxRecentMessages: 20,
@@ -1567,6 +1568,17 @@ export const parseTelegramAssistantConfig = (
     },
   };
 
+  if (config.digitalTwin.fullAccess) {
+    if (config.digitalTwin.enabled) {
+      throw new ConfigurationError(
+        "Telegram Digital Twin поддерживает только read-only. Удалите TELEGRAM_DIGITAL_TWIN_FULL_ACCESS " +
+        "или telegramAssistant.digitalTwin.fullAccess из конфигурации либо установите false.",
+      );
+    }
+    // A dormant legacy setting must not prevent unrelated workers from starting.
+    config.digitalTwin.fullAccess = false;
+  }
+
   const selfRepository = env.TELEGRAM_SELF_IMPROVEMENT_REPOSITORY?.trim();
   if (selfRepository) {
     if (!config.enabled || !config.adminUserIds.some((id) => /^[1-9]\d*$/.test(id))) {
@@ -2370,6 +2382,7 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env, options: { allo
     codexCliArgs: parseStringArray(env.CODEX_CLI_ARGS_JSON, "CODEX_CLI_ARGS_JSON"),
     ...(env.CODEX_MODEL?.trim() ? { codexModel: env.CODEX_MODEL.trim() } : {}),
     ...(env.CODEX_PROFILE?.trim() ? { codexProfile: env.CODEX_PROFILE.trim() } : {}),
+    executionIsolation: loadExecutionIsolation(env),
     codexSandbox: parseCodexSandbox(env.CODEX_SANDBOX),
     codexExecArgs: parseStringArray(env.CODEX_EXEC_ARGS_JSON, "CODEX_EXEC_ARGS_JSON"),
     codexTimeoutMs:
@@ -2741,6 +2754,7 @@ const buildSingleRepositoryFleetConfig = (
       url: config.gitlabUrl,
       token: config.gitlabToken,
     },
+    executionIsolation: config.executionIsolation,
     codex: {
       home: config.codexHome,
       cliCommand: config.codexCliCommand,
@@ -3183,6 +3197,7 @@ const loadFleetConfigFromFile = (
       ),
       token: gitlabToken,
     },
+    executionIsolation: loadExecutionIsolation(env),
     codex: {
       home:
         optionalString(codex.home, "codex.home") ||
@@ -3319,6 +3334,7 @@ export const buildRepositoryRuntimeConfig = (
   codexCliArgs: globalConfig.codex.cliArgs,
   ...(globalConfig.codex.model ? { codexModel: globalConfig.codex.model } : {}),
   ...(globalConfig.codex.profile ? { codexProfile: globalConfig.codex.profile } : {}),
+  executionIsolation: globalConfig.executionIsolation,
   codexSandbox: globalConfig.codex.sandbox,
   codexExecArgs: globalConfig.codex.execArgs,
   codexTimeoutMs: globalConfig.codex.timeoutMs,
