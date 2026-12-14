@@ -1,3 +1,4 @@
+import { handlePremerge, visibleQualityReport, type QualityMergeRequest } from "./premergeApi.js";
 import { qualityReport, qualitySummary } from "../domain/qualityCenter.js";
 import { WorkspaceError } from "../domain/aiWorkspace.js";
 import { createHash } from "node:crypto";
@@ -56,6 +57,7 @@ import { redactSecrets } from "./redaction.js";
 import type { WorkerStateRegistry } from "./state.js";
 
 interface TaskTrackerHumanApiInput {
+  qualityMergeRequest?: QualityMergeRequest;
   workspace?: import("../domain/aiWorkspace.js").AiWorkspace;
   memory?: () => import("../domain/memoryStore.js").FileMemoryStore | undefined;
   settings?: ManagedSettingsService;
@@ -164,6 +166,10 @@ const json = (response: ServerResponse, statusCode: number, body: unknown): void
   // A task can be returned through detail, history and mutation responses.
   // Keep the worker's pinned settings (including agent instructions) out of all of them.
   response.end(JSON.stringify(redactSecrets(body), (_, value) => {
+    if (value?.kind === "premerge_submission" && value.payload?.preview) {
+      const { expiresAt, path } = value.payload.preview;
+      return { ...value, payload: { ...value.payload, preview: { expiresAt, path } } };
+    }
     if (value?.kind === "managed_configuration_pinned" && value.payload) {
       return { ...value, payload: { revision: value.payload.revision } };
     }
@@ -512,17 +518,21 @@ export class TaskTrackerHumanApi {
         return;
       }
 
-      const quality = /^\/quality\/([^/]+)(?:\/(accept|rework))?$/.exec(route);
+      const quality = /^\/quality\/([^/]+)(?:\/(accept|rework|approve|preview))?$/.exec(route);
       if (quality) {
         const action = quality[2];
-        const auth = this.requireAuth(request, action ? "developer" : "viewer");
-        if (action && auth.service === "agent") throw new HttpApiError(403, "Требуется решение человека.");
+        const auth = this.requireAuth(request, action && action !== "preview" ? "developer" : "viewer");
+        const ambiguousToken = auth.service === "system" && !!this.input.config.agentToken &&
+          this.input.config.agentToken === this.input.config.systemToken;
+        if (action && (auth.service === "agent" || auth.service === "anonymous" || ambiguousToken)) {
+          throw new HttpApiError(403, "Требуется решение человека.");
+        }
         let taskId: string;
         try { taskId = decodeURIComponent(quality[1]!); }
         catch { throw new HttpApiError(400, "Некорректный идентификатор задачи."); }
         if (request.method !== (action ? "POST" : "GET")) throw new HttpApiError(405, "Метод не поддерживается.");
         if (!action) {
-          json(response, 200, qualityReport(await tracker.getTask(taskId)));
+          json(response, 200, await visibleQualityReport(await tracker.getTask(taskId)));
           return;
         }
 
@@ -533,6 +543,18 @@ export class TaskTrackerHumanApi {
           throw new HttpApiError(403, "Требуется JSON с того же сайта.");
         }
         const body = requireObject(await this.readJson(request), "body");
+        if (action === "preview" || action === "approve" ||
+            (action === "rework" && ("expectedCommit" in body || "expectedValidationId" in body || "expectedMergeRequestIid" in body))) {
+          const result = await handlePremerge(tracker, taskId, action, auth.actor, body, this.input.qualityMergeRequest);
+          if ("image" in result) {
+            // Fixed server-generated fields only. Text redaction would truncate JPEG bytes.
+            const { sessionId, image, width, height } = result;
+            response.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
+              "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin" });
+            response.end(JSON.stringify({ sessionId, image, width, height }));
+          } else json(response, 200, result);
+          return;
+        }
         const reason = requiredString(body.reason, "reason");
         const expectedRevisionNumber = body.expectedRevisionNumber;
         const expectedUpdatedAt = requiredString(body.expectedUpdatedAt, "expectedUpdatedAt");

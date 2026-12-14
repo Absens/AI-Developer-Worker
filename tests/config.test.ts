@@ -91,6 +91,9 @@ describe("config", () => {
     expect(config.lintCommand).toBe("npm run lint");
     expect(config.typeCheckCommand).toBeUndefined();
     expect(config.buildCommand).toBeUndefined();
+    expect(config.premergeAcceptanceEnabled).toBe(false);
+    expect(config.previewDir).toBeUndefined();
+    expect(config.previewPath).toBeUndefined();
     expect(config.securityScanCommand).toBeUndefined();
     expect(config.sastCommand).toBeUndefined();
     expect(config.coverageCommand).toBeUndefined();
@@ -192,6 +195,53 @@ describe("config", () => {
     expect(repository.executionIsolation).toEqual({ mode: "bubblewrap", timeoutMs: 42_000 });
     expect(() => loadFleetConfig({ ...env, WORKER_EXECUTION_ISOLATION: "unknown" })).toThrow("WORKER_EXECUTION_ISOLATION");
     expect(() => loadConfig({ ...env, WORKER_COMMAND_TIMEOUT_SECONDS: "0" })).toThrow("WORKER_COMMAND_TIMEOUT_SECONDS");
+  });
+
+  it.each(["process", "bubblewrap"])("keeps premerge preview independent of visual QA in %s mode", mode => {
+    const env = {
+      ...baseFleetEnv(), TASK_TRACKER_PROVIDER: "internal", TASK_TRACKER_STORAGE: "memory", NODE_ENV: "test",
+      WORKER_EXECUTION_ISOLATION: mode, PREMERGE_ACCEPTANCE_ENABLED: "true",
+    };
+    expect(loadConfig(env)).toMatchObject({ premergeAcceptanceEnabled: true });
+    const fleet = loadFleetConfig({ ...env, BUILD_COMMAND: "npm run build", PREVIEW_DIR: " dist/site ", PREVIEW_PATH: " /catalog " });
+    const runtime = buildRepositoryRuntimeConfig(fleet, fleet.repositories[0]!);
+    expect(runtime).toMatchObject({
+      premergeAcceptanceEnabled: true, previewDir: "dist/site", previewPath: "/catalog", executionIsolation: { mode },
+    });
+    expect(runtime.visualQaDir).toBeUndefined();
+    expect(() => loadConfig({ ...env, PREVIEW_DIR: "dist" })).toThrow("BUILD_COMMAND");
+    expect(() => loadConfig({ ...env, PREVIEW_PATH: "/catalog" })).toThrow("PREVIEW_DIR");
+    expect(() => loadConfig({ ...env, PREMERGE_ACCEPTANCE_ENABLED: "invalid" })).toThrow("PREMERGE_ACCEPTANCE_ENABLED");
+    expect(() => loadConfig({ ...env, TASK_TRACKER_PROVIDER: "yandex" })).toThrow("TASK_TRACKER_PROVIDER=internal");
+  });
+
+  it("scopes acceptance to each fleet repository and validates local preview paths", () => {
+    const directory = mkdtempSync(join(tmpdir(), "worker-preview-"));
+    cleanupPaths.push(directory);
+    const file = join(directory, "fleet.yaml");
+    const load = (dir: string, route: string) => {
+      writeFileSync(file, [
+        "taskTracker: { provider: internal, storage: memory }",
+        "repositories:",
+        '  - { name: api, repoPath: /workspace/api, gitlabProjectId: "1", queues: [API] }',
+        "  - name: site",
+        "    repoPath: /workspace/site",
+        '    gitlabProjectId: "2"',
+        "    queues: [UI]",
+        "    premergeAcceptanceEnabled: true",
+        "    buildCommand: npm run build",
+        `    previewDir: ${JSON.stringify(dir)}`,
+        `    previewPath: ${JSON.stringify(route)}`,
+      ].join("\n"));
+      return loadFleetConfig({ ...baseFleetEnv(), WORKER_CONFIG_FILE: file, NODE_ENV: "test" });
+    };
+    const fleet = load("dist/site", "/catalog/");
+    expect(fleet.repositories[0]?.premergeAcceptanceEnabled).toBe(false);
+    expect(buildRepositoryRuntimeConfig(fleet, fleet.repositories[1]!)).toMatchObject({
+      premergeAcceptanceEnabled: true, previewDir: "dist/site", previewPath: "/catalog/",
+    });
+    expect(() => load("../outside", "/")).toThrow("PREVIEW_DIR");
+    expect(() => load("dist", "//other.test")).toThrow("PREVIEW_PATH");
   });
 
   it("defaults Telegram assistant to disabled", () => {

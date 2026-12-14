@@ -879,6 +879,10 @@ export const buildApplication = (env: NodeJS.ProcessEnv = process.env) => {
     undefined,
     () => fleetConfig.memory?.enabled ? new FileMemoryStore(fleetConfig.memory, logger) : undefined,
     workspaceRuntime(() => fleetConfig, fleetConfig.repositories, logger),
+    async (repository, iid) => {
+      const profile = fleetConfig.repositories.find(item => item.name === repository);
+      return profile ? new GitLabApiClient(buildRepositoryRuntimeConfig(fleetConfig, profile), logger).getMergeRequest(iid) : null;
+    },
   );
   const internalCleanup =
     fleetConfig.taskTracker?.provider === "internal" &&

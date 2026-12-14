@@ -2298,6 +2298,31 @@ const visualQaSettings = (dir?: string, path?: string, qaScenariosEnabled = fals
   return visualQaDir ? { visualQaDir, ...(qaScenariosEnabled ? { qaScenariosEnabled } : {}), ...(visualQaPath ? { visualQaPath } : {}) } : {};
 };
 
+type PremergeSettings = Pick<RepositoryProfile, "premergeAcceptanceEnabled" | "previewDir" | "previewPath">;
+
+const premergeSettings = (
+  tracker: TaskTrackerConfig | undefined,
+  settings: PremergeSettings & Pick<RepositoryProfile, "buildCommand">,
+): PremergeSettings => {
+  const enabled = settings.premergeAcceptanceEnabled ?? false;
+  const previewDir = settings.previewDir?.trim();
+  const previewPath = settings.previewPath?.trim();
+  if (enabled && tracker?.provider !== "internal") {
+    throw new ConfigurationError("PREMERGE_ACCEPTANCE_ENABLED=true requires TASK_TRACKER_PROVIDER=internal.");
+  }
+  if (!validVisualQaSettings({ visualQaDir: previewDir, visualQaPath: previewPath })) {
+    throw new ConfigurationError("PREVIEW_DIR must be a relative build directory. PREVIEW_PATH requires it and a local route starting with /.");
+  }
+  if (previewDir && (!enabled || !settings.buildCommand?.trim())) {
+    throw new ConfigurationError("PREVIEW_DIR requires PREMERGE_ACCEPTANCE_ENABLED=true and BUILD_COMMAND.");
+  }
+  return {
+    premergeAcceptanceEnabled: enabled,
+    ...(previewDir ? { previewDir } : {}),
+    ...(previewPath ? { previewPath } : {}),
+  };
+};
+
 const parseTeamProfiles = (raw: string) => {
   let profiles: unknown;
   try {
@@ -2441,6 +2466,12 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env, options: { allo
     teamModeEnabled: parseBooleanFlag(env.TEAM_MODE_ENABLED, "TEAM_MODE_ENABLED", false),
     ...(!options.allowUnconfiguredRepository && env.TEAM_AGENT_PROFILES_JSON?.trim()
       ? { agentProfiles: parseTeamProfiles(env.TEAM_AGENT_PROFILES_JSON) } : {}),
+    ...(options.allowUnconfiguredRepository ? {} : premergeSettings(taskTracker, {
+      premergeAcceptanceEnabled: parseBooleanFlag(env.PREMERGE_ACCEPTANCE_ENABLED, "PREMERGE_ACCEPTANCE_ENABLED", false),
+      buildCommand: env.BUILD_COMMAND,
+      previewDir: env.PREVIEW_DIR,
+      previewPath: env.PREVIEW_PATH,
+    })),
     ...visualQaSettings(env.VISUAL_QA_DIR, env.VISUAL_QA_PATH, parseBooleanFlag(env.QA_SCENARIOS_ENABLED, "QA_SCENARIOS_ENABLED", false)),
     ...(env.VISUAL_REGRESSION_COMMAND?.trim()
       ? { visualRegressionCommand: env.VISUAL_REGRESSION_COMMAND.trim() }
@@ -2658,6 +2689,7 @@ const buildSingleRepositoryFleetConfig = (
       tokenBudget: config.tokenBudget,
       teamModeEnabled: config.teamModeEnabled,
       agentProfiles: config.agentProfiles,
+      ...premergeSettings(config.taskTracker, config),
       ...visualQaSettings(config.visualQaDir, config.visualQaPath, config.qaScenariosEnabled),
       ...(config.visualRegressionCommand
         ? { visualRegressionCommand: config.visualRegressionCommand }
@@ -2790,6 +2822,7 @@ const optionalProfileString = (
 const parseRepositoryProfile = (
   value: unknown,
   index: number,
+  taskTracker: TaskTrackerConfig,
 ): RepositoryProfile => {
   const path = `repositories[${index}]`;
   const raw = asRecord(value, path);
@@ -2806,6 +2839,7 @@ const parseRepositoryProfile = (
     throw new ConfigurationError(`${path}.tags must not be empty.`);
   }
 
+  const buildCommand = optionalProfileString(raw, "buildCommand", path);
   const minCoveragePercent =
     raw.minCoveragePercent === undefined
       ? undefined
@@ -2832,9 +2866,7 @@ const parseRepositoryProfile = (
     ...(optionalProfileString(raw, "typeCheckCommand", path)
       ? { typeCheckCommand: optionalProfileString(raw, "typeCheckCommand", path) }
       : {}),
-    ...(optionalProfileString(raw, "buildCommand", path)
-      ? { buildCommand: optionalProfileString(raw, "buildCommand", path) }
-      : {}),
+    ...(buildCommand ? { buildCommand } : {}),
     ...(optionalProfileString(raw, "securityScanCommand", path)
       ? { securityScanCommand: optionalProfileString(raw, "securityScanCommand", path) }
       : {}),
@@ -2853,6 +2885,12 @@ const parseRepositoryProfile = (
       : optionalPositiveIntAtMost(raw.tokenBudget, `${path}.tokenBudget`, 1, 1_000_000_000),
     ...(raw.agentProfiles === undefined ? {} : { agentProfiles: validateAgentProfiles(raw.agentProfiles) }),
     teamModeEnabled: optionalBoolean(raw.teamModeEnabled, `${path}.teamModeEnabled`, false),
+    ...premergeSettings(taskTracker, {
+      premergeAcceptanceEnabled: optionalBoolean(raw.premergeAcceptanceEnabled, `${path}.premergeAcceptanceEnabled`, false),
+      buildCommand,
+      previewDir: optionalProfileString(raw, "previewDir", path),
+      previewPath: optionalProfileString(raw, "previewPath", path),
+    }),
     ...visualQaSettings(optionalProfileString(raw, "visualQaDir", path), optionalProfileString(raw, "visualQaPath", path),
       optionalBoolean(raw.qaScenariosEnabled, `${path}.qaScenariosEnabled`, false)),
     ...(optionalProfileString(raw, "visualRegressionCommand", path)
@@ -2976,7 +3014,7 @@ const loadFleetConfigFromFile = (
   if (!Array.isArray(root.repositories) || root.repositories.length === 0) {
     throw new ConfigurationError("repositories must be a non-empty array.");
   }
-  const repositories = root.repositories.map(parseRepositoryProfile);
+  const repositories = root.repositories.map((value, index) => parseRepositoryProfile(value, index, taskTracker));
   validateRepositoryProfiles(repositories);
   const autonomy = parseAutonomyConfig(env, autonomyRoot, repositories);
   const projectManager = parseProjectManagerConfig(
@@ -3393,6 +3431,7 @@ export const buildRepositoryRuntimeConfig = (
   tokenBudget: repository.tokenBudget,
   teamModeEnabled: repository.teamModeEnabled,
   agentProfiles: repository.agentProfiles,
+  ...premergeSettings(globalConfig.taskTracker, repository),
   ...visualQaSettings(repository.visualQaDir, repository.visualQaPath, repository.qaScenariosEnabled),
   ...(repository.visualRegressionCommand
     ? { visualRegressionCommand: repository.visualRegressionCommand }

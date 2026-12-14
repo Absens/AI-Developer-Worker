@@ -29,6 +29,7 @@ export interface TelegramWebhookRoute {
 }
 
 interface ObservabilityServerInput {
+  qualityMergeRequest?: import("./premergeApi.js").QualityMergeRequest;
   workspace?: import("../domain/aiWorkspace.js").AiWorkspace;
   memory?: () => import("../domain/memoryStore.js").FileMemoryStore | undefined;
   settings?: ManagedSettingsService;
@@ -219,6 +220,7 @@ export class ObservabilityHttpServer {
     this.taskTrackerHumanApi = new TaskTrackerHumanApi({
       config: input.config.taskTrackerUi,
       taskTracker: input.taskTracker,
+      qualityMergeRequest: input.qualityMergeRequest,
       projectManager: input.projectManager,
       settings: input.settings,
       memory: input.memory,

@@ -1,12 +1,19 @@
+import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { isAbsolute, join, resolve, sep } from "node:path";
 import type { AppConfig, GitService } from "../../models/types.js";
 import { ConfigurationError, PermanentTaskError } from "../../utils/errors.js";
 import { buildExecutionEnvironment } from "../../utils/executionEnvironment.js";
+import { withTemporaryDirectory } from "../../utils/executorIsolation.js";
 import { Logger } from "../../utils/logger.js";
-import { runShellCommand } from "../../utils/shell.js";
+import { runCommand, runShellCommand } from "../../utils/shell.js";
 
 const branchNameForIssue = (issueKey: string): string => `feature/ai-task-${issueKey}`;
 
 const trimOutput = (text: string): string => text.trim();
+const gitObjectId = (value: string): string => {
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value)) throw new Error("Invalid Git object ID.");
+  return value;
+};
 const escapeDoubleQuotes = (text: string): string => text.replace(/"/g, '\\"');
 const sanitizeRemoteOutput = (text: string): string =>
   text.replace(/https:\/\/([^@\s]+)@/g, "https://***@");
@@ -179,6 +186,65 @@ export class RepositoryGitService implements GitService {
     return trimOutput(result.stdout);
   }
 
+  private async treeCommand(args: string[], overrides: NodeJS.ProcessEnv = {}): Promise<string> {
+    const cwd = resolve(this.config.repoPath);
+    const result = await runCommand({
+      command: "git", args: ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
+      cwd, timeoutMs: 30_000, maxBufferBytes: 16_384,
+      env: {
+        ...buildExecutionEnvironment("git", {}, { PATH: process.env.PATH }),
+        GIT_WORK_TREE: cwd, GIT_DIR: join(cwd, ".git"),
+        GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
+        GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_TERMINAL_PROMPT: "0",
+        GIT_NO_REPLACE_OBJECTS: "1", GIT_OPTIONAL_LOCKS: "0",
+        ...overrides,
+      },
+    });
+    if (result.timedOut || result.exitCode !== 0) throw new Error("Git tree command failed.");
+    return result.stdout.trim();
+  }
+
+  async getHeadTree(expectedCommit?: string): Promise<string> {
+    try {
+      const ref = expectedCommit === undefined ? "HEAD" : gitObjectId(expectedCommit);
+      if (expectedCommit !== undefined && await this.treeCommand(["rev-parse", "--verify", "HEAD^{commit}"]) !== ref) {
+        throw new Error("HEAD changed.");
+      }
+      return gitObjectId(await this.treeCommand(["rev-parse", "--verify", ref + "^{tree}"]));
+    } catch {
+      throw new PermanentTaskError("Cannot read the committed Git tree.");
+    }
+  }
+
+  async getValidationTree(): Promise<string> {
+    try {
+      return await withTemporaryDirectory("worker-validation-", async directory => {
+        const root = await realpath(this.config.repoPath);
+        if (directory.startsWith(root + sep)) throw new Error("Invalid temporary directory.");
+        const head = gitObjectId(await this.treeCommand(["rev-parse", "--verify", "HEAD^{commit}"]));
+        const common = await this.treeCommand(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+        if (!isAbsolute(common)) throw new Error("Invalid Git directory.");
+
+        // Keep only blobs and trees in the real object database for withGitTreeWorkspace.
+        // Private metadata also prevents checkout-local filters from running during add.
+        await mkdir(join(directory, "refs"));
+        await writeFile(join(directory, "HEAD"), head + "\n");
+        if (head.length === 64) {
+          await writeFile(join(directory, "config"), "[core]\nrepositoryFormatVersion = 1\n[extensions]\nobjectFormat = sha256\n");
+        }
+        const env = {
+          GIT_DIR: directory, GIT_INDEX_FILE: join(directory, "index"),
+          GIT_OBJECT_DIRECTORY: join(common, "objects"),
+        };
+        await this.treeCommand(["read-tree", "HEAD"], env);
+        await this.treeCommand(["-c", "core.excludesFile=" + join(common, "info", "exclude"), "add", "-A"], env);
+        return gitObjectId(await this.treeCommand(["write-tree"], env));
+      });
+    } catch {
+      throw new PermanentTaskError("Cannot prepare the Git tree for validation.");
+    }
+  }
+
   async commit(message: string): Promise<void> {
     await this.ensureSuccess("git add -A");
     const commitCommand = this.config.gitCommitNoVerify
@@ -212,15 +278,35 @@ export class RepositoryGitService implements GitService {
   }
 
   async push(branch: string, reviewedCommit?: string): Promise<void> {
-    await this.ensureRepositoryPrepared();
     if (reviewedCommit !== undefined) {
-      if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(reviewedCommit) || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(branch)) {
+      const remote = this.config.gitRemoteName;
+      if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(reviewedCommit) || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(remote) ||
+          !/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(branch) || branch === "main" || branch === this.config.baseBranch ||
+          branch.includes("..") || branch.split("/").some(part => !part || part.startsWith(".") || part.endsWith(".lock")) ||
+          branch.endsWith(".")) {
         throw new PermanentTaskError("Invalid reviewed commit or destination.");
       }
-      const flags = this.config.gitCommitNoVerify ? "--no-verify " : "";
-      await this.ensureSuccess(`git push ${flags}origin ${reviewedCommit}:refs/heads/${branch}`);
+      await this.ensureRepositoryPrepared();
+      // Push the reviewed object even if the local branch moves. Do not let a
+      // repository's mirror/followTags settings publish any other references.
+      const result = await runCommand({
+        command: "git", cwd: this.config.repoPath, timeoutMs: 120_000, maxBufferBytes: 16_384,
+        args: [
+          "-c", `remote.${remote}.mirror=false`, "-c", "credential.helper=", "-c", "http.followRedirects=false",
+          "push", "--no-follow-tags", "--recurse-submodules=no",
+          ...(this.config.gitCommitNoVerify ? ["--no-verify"] : []),
+          "--", remote, `${reviewedCommit}^{commit}:refs/heads/${branch}`,
+        ],
+        env: {
+          ...buildExecutionEnvironment("git", this.remoteAuthEnv),
+          GIT_TERMINAL_PROMPT: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1",
+          GIT_ALLOW_PROTOCOL: "file:http:https",
+        },
+      });
+      if (result.timedOut || result.exitCode !== 0) throw new Error("Cannot push the reviewed Git commit.");
       return;
     }
+    await this.ensureRepositoryPrepared();
     const pushCommand = this.config.gitCommitNoVerify
       ? `git push --no-verify -u origin ${branch}`
       : `git push -u origin ${branch}`;

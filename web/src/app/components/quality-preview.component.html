@@ -1,0 +1,72 @@
+<section aria-labelledby="preview-title" data-testid="quality-preview">
+  <header>
+    <div>
+      <h3 id="preview-title">Интерактивный просмотр</h3>
+      @if (available()) { <small>{{preview().path}} · Доступен до {{date(preview().expiresAt)}}</small> }
+    </div>
+    @if (available()) {
+      <div class="tools" role="group" aria-label="Размер экрана">
+        <button type="button" aria-label="Компьютер" [attr.aria-pressed]="viewport() === 'desktop'"
+          [disabled]="pending()" data-testid="preview-desktop" (click)="selectViewport('desktop')">
+          <i class="pi pi-desktop" aria-hidden="true"></i> Компьютер
+        </button>
+        <button type="button" aria-label="Телефон" [attr.aria-pressed]="viewport() === 'mobile'"
+          [disabled]="pending()" data-testid="preview-mobile" (click)="selectViewport('mobile')">
+          <i class="pi pi-mobile" aria-hidden="true"></i> Телефон
+        </button>
+      </div>
+    }
+  </header>
+  @if (!available()) {
+    <p>Срок просмотра истёк или сборка недоступна. Обновите отчёт.</p>
+  } @else {
+    <p id="preview-privacy"><i class="pi pi-shield" aria-hidden="true"></i>
+      Страница работает в браузере на сервере. Используйте только тестовые данные. Не вводите пароли, ключи или личные данные.
+    </p>
+    @if (frame(); as image) {
+      <div class="toolbar">
+        <small>Нажимайте на элементы в кадре. Для ввода сначала выберите поле на странице. Смена экрана откроет её заново.</small>
+        <div class="tools">
+          <button type="button" [disabled]="pending()" data-testid="preview-refresh" (click)="send({action:'refresh'})">
+            <i class="pi pi-refresh" aria-hidden="true"></i> Обновить кадр
+          </button>
+          <button type="button" data-testid="preview-close" (click)="close()">Закрыть просмотр</button>
+        </div>
+      </div>
+      <div class="stage" [attr.aria-busy]="pending()">
+        <button type="button" class="screen" [style.max-width.px]="image.width" [attr.aria-disabled]="pending()"
+          aria-label="Взаимодействовать со страницей" data-testid="preview-frame" (click)="click($event)" (wheel)="wheel($event)">
+          <img alt="Кадр проверяемой сборки" draggable="false" [src]="image.image"
+            [attr.width]="image.width" [attr.height]="image.height" (error)="close(); error.set('Не удалось показать кадр. Откройте просмотр заново.')" />
+        </button>
+        @if (pending()) { <span role="status"><i class="pi pi-spin pi-spinner" aria-hidden="true"></i> Обновляем кадр…</span> }
+      </div>
+      <div class="toolbar">
+        <div class="tools" role="group" aria-label="Прокрутка страницы">
+          <button type="button" [disabled]="pending()" data-testid="preview-up" (click)="send({action:'scroll',deltaY:-400})">
+            <i class="pi pi-arrow-up" aria-hidden="true"></i> Выше
+          </button>
+          <button type="button" [disabled]="pending()" data-testid="preview-down" (click)="send({action:'scroll',deltaY:400})">
+            <i class="pi pi-arrow-down" aria-hidden="true"></i> Ниже
+          </button>
+        </div>
+        <div class="tools" role="group" aria-label="Клавиши на странице">
+          @for (key of keys; track key) {
+            <button type="button" [disabled]="pending()" (click)="send({action:'key',key})">{{key}}</button>
+          }
+        </div>
+      </div>
+      <form class="tools" (ngSubmit)="type()">
+        <input type="text" name="sample" [(ngModel)]="text" maxlength="500" autocomplete="off" spellcheck="false"
+          aria-label="Тестовый текст" aria-describedby="preview-privacy" data-testid="preview-text" placeholder="Тестовый текст" />
+        <button type="submit" class="primary" data-testid="preview-type" [disabled]="pending() || !text">Ввести</button>
+      </form>
+      @if (inputError()) { <p role="alert">{{inputError()}}</p> }
+    } @else {
+      <button type="button" class="primary" data-testid="preview-open" [disabled]="pending()" (click)="send({action:'open',viewport:viewport()})">
+        <i class="pi pi-play" aria-hidden="true"></i> {{pending() ? 'Открываем страницу…' : 'Открыть просмотр'}}
+      </button>
+    }
+    @if (error()) { <p role="alert">{{error()}}</p> }
+  }
+</section>

@@ -1,4 +1,7 @@
-import { prepareRework, QUALITY_EVENT_SOURCES } from "../../domain/taskTracker/quality.js";
+import {
+  assertAppendableEvent, assertRevisionEditable, prepareReviewAction, prepareTaskCompletion, QUALITY_EVENT_SOURCES,
+  type ReviewAction,
+} from "../../domain/taskTracker/quality.js";
 import { acquireConnection } from "./connection.js";
 import { latestUnambiguousQuestion } from "../../domain/taskTracker/clarification.js";
 import { randomUUID } from "node:crypto";
@@ -69,6 +72,7 @@ import type {
   MemoryContextRef,
   MergeRequestRecord,
   MergeRequestRecordInput,
+  PremergeDecisionInput,
   EvidenceRef,
   ProposalCleanupInput,
   ProposalCleanupResult,
@@ -1052,6 +1056,7 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
         throw new TaskWriteConflictError(taskId, "status", input.expectedStatus, status);
       }
       const task = await this.getTaskUsing(client, taskId);
+      assertRevisionEditable(task);
       const previous = task.revisions.at(-1);
       if (!previous) {
         throw new Error(`Task ${taskId} has no previous revision.`);
@@ -1372,12 +1377,12 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
           SELECT DISTINCT ON (e.kind) e.* FROM task_events e
           WHERE e.task_id = t.id AND e.kind = ANY($2::text[])
             AND (($3::jsonb ->> e.kind) IS NULL OR e.source = ($3::jsonb ->> e.kind))
-          ORDER BY e.kind, e.created_at DESC, e.id DESC
-        ) latest ORDER BY latest.created_at, latest.id) AS events,
+          ORDER BY e.kind, e.created_at DESC, e.insertion_order DESC NULLS LAST, e.id DESC
+        ) latest ORDER BY latest.created_at, latest.insertion_order NULLS FIRST, latest.id) AS events,
         (SELECT to_jsonb(r) - 'external_snapshot' FROM task_revisions r WHERE r.task_id = t.id
            ORDER BY r.revision_number DESC LIMIT 1) AS revision,
         (SELECT row_to_json(g) FROM quality_gate_runs g WHERE g.task_id = t.id
-           ORDER BY g.created_at DESC, g.id DESC LIMIT 1) AS gate
+           ORDER BY g.created_at DESC, g.insertion_order DESC NULLS LAST, g.id DESC LIMIT 1) AS gate
       FROM selected t ORDER BY t.updated_at DESC, t.id`,
       [repository ?? null, [...QUALITY_EVENT_SOURCES.keys()], JSON.stringify(Object.fromEntries(QUALITY_EVENT_SOURCES))]);
     return rows.map(t => ({
@@ -1389,17 +1394,30 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
   }
 
   async requestRework(taskId: string, input: RequestReworkInput): Promise<void> {
+    await this.applyReviewAction(taskId, { stage: "postmerge", input });
+  }
+
+  async decidePremerge(taskId: string, decision: "approve" | "rework", input: PremergeDecisionInput): Promise<void> {
+    await this.applyReviewAction(taskId, { stage: "premerge", decision, input });
+  }
+
+  private async applyReviewAction(taskId: string, action: ReviewAction): Promise<void> {
     await this.withTransaction(async client => {
-      const locked = await client.query("SELECT id FROM tasks WHERE id = $1 FOR UPDATE", [taskId]);
-      if (!locked.rows.length) throw new TaskNotFoundError(taskId);
+      await this.lockTask(client, taskId);
       const task = await this.getTaskUsing(client, taskId);
       const now = this.nowIso();
       const active = await client.query(
         "SELECT 1 FROM task_leases WHERE task_id = $1 AND released_at IS NULL AND expires_at > $2 LIMIT 1",
         [taskId, now],
       );
-      const { revision, comment, events } = prepareRework(task, input, now, active.rows.length > 0, text => this.redact(text));
+      const change = prepareReviewAction(task, action, now, active.rows.length > 0, text => this.redact(text));
+      if ("approval" in change) {
+        await this.insertEvent(client, change.approval);
+        await this.touchTask(client, taskId, now);
+        return;
+      }
       assertReadyFields(task);
+      const { revision, comment, events } = change;
       await this.insertRevision(client, revision);
       await client.query(
         `INSERT INTO task_comments (id, task_id, kind, author, body, payload, created_at)
@@ -1433,7 +1451,7 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
       )
       SELECT t.*,
         ARRAY(SELECT row_to_json(e) FROM task_events e WHERE e.task_id=t.id AND e.created_at >= $2
-          ORDER BY e.created_at, e.id) AS events,
+          ORDER BY e.created_at, e.insertion_order NULLS FIRST, e.id) AS events,
         ARRAY(SELECT row_to_json(d) FROM task_decisions d WHERE d.task_id=t.id AND d.created_at >= $2
           ORDER BY d.created_at DESC LIMIT 10) AS decisions
       FROM selected t ORDER BY t.updated_at DESC, t.id`, [repository ?? null, since]);
@@ -1445,9 +1463,10 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
   }
 
   async appendEvent(taskId: string, input: TaskEventInput): Promise<void> {
-    const createdAt = input.createdAt ?? this.nowIso();
+    assertAppendableEvent(taskId, input);
     await this.withTransaction(async (client) => {
-      await this.ensureTaskExists(client, taskId);
+      await this.lockTask(client, taskId);
+      const createdAt = input.createdAt ?? this.nowIso();
       await this.insertEvent(client, {
         id: `evt_${randomUUID()}`,
         taskId,
@@ -1463,15 +1482,16 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
   }
 
   async appendEventOnce(taskId: string, input: TaskEventInput): Promise<boolean> {
+    assertAppendableEvent(taskId, input);
     const registrationKey = eventRegistrationKey(input);
     if (!registrationKey) {
       await this.appendEvent(taskId, input);
       return true;
     }
 
-    const createdAt = input.createdAt ?? this.nowIso();
     return this.withTransaction(async (client) => {
-      await this.ensureTaskExists(client, taskId);
+      await this.lockTask(client, taskId);
+      const createdAt = input.createdAt ?? this.nowIso();
       await client.query(
         "SELECT pg_advisory_xact_lock(hashtext($1))",
         [`${taskId}:${input.kind}:${registrationKey}`],
@@ -1581,6 +1601,7 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
 
       assertValidTaskStatusTransition(current, status);
       const createdAt = this.nowIso();
+      const merged = status === "done" ? prepareTaskCompletion(await this.getTaskUsing(client, taskId), input, createdAt) : undefined;
       await client.query("UPDATE tasks SET status = $2, updated_at = $3 WHERE id = $1", [
         taskId,
         status,
@@ -1596,6 +1617,7 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
         payload: { from: current, to: status },
         createdAt,
       });
+      if (merged) await this.insertEvent(client, merged);
     });
   }
 
@@ -1881,9 +1903,9 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
   }
 
   async recordValidation(taskId: string, input: ValidationRecordInput): Promise<void> {
-    const createdAt = this.nowIso();
     await this.withTransaction(async (client) => {
-      await this.ensureTaskExists(client, taskId);
+      await this.lockTask(client, taskId);
+      const createdAt = this.nowIso();
       const gateArtifacts = input.validation.gates
         .filter((gate) => gate.artifactPath)
         .map((gate): ArtifactRefInput => ({
@@ -1953,9 +1975,9 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
     taskId: string,
     input: MergeRequestRecordInput,
   ): Promise<void> {
-    const createdAt = this.nowIso();
     await this.withTransaction(async (client) => {
-      await this.ensureTaskExists(client, taskId);
+      await this.lockTask(client, taskId);
+      const createdAt = this.nowIso();
       const recordId = `mr_${randomUUID()}`;
       await client.query(
         `
@@ -3041,7 +3063,7 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
       client.query("SELECT * FROM task_revisions WHERE task_id = $1 ORDER BY revision_number", [
         taskId,
       ]),
-      client.query("SELECT * FROM task_events WHERE task_id = $1 ORDER BY created_at, id", [
+      client.query("SELECT * FROM task_events WHERE task_id = $1 ORDER BY created_at, insertion_order NULLS FIRST, id", [
         taskId,
       ]),
       client.query("SELECT * FROM task_comments WHERE task_id = $1 ORDER BY created_at, id", [
@@ -3079,7 +3101,7 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
       client.query("SELECT * FROM agent_runs WHERE task_id = $1 ORDER BY started_at, id", [
         taskId,
       ]),
-      client.query("SELECT * FROM quality_gate_runs WHERE task_id = $1 ORDER BY created_at, id", [
+      client.query("SELECT * FROM quality_gate_runs WHERE task_id = $1 ORDER BY created_at, insertion_order NULLS FIRST, id", [
         taskId,
       ]),
       client.query(
@@ -3090,7 +3112,7 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
         `,
         [taskId],
       ),
-      client.query("SELECT * FROM merge_request_records WHERE task_id = $1 ORDER BY created_at, id", [
+      client.query("SELECT * FROM merge_request_records WHERE task_id = $1 ORDER BY created_at, insertion_order NULLS FIRST, id", [
         taskId,
       ]),
       client.query("SELECT * FROM review_metadata_records WHERE task_id = $1 ORDER BY created_at, id", [
@@ -3606,6 +3628,12 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
         : [],
       createdAt: toIso(row.created_at),
     };
+  }
+
+  // Serialize publication evidence with review decisions before assigning insertion order.
+  private async lockTask(client: PostgresQueryable, taskId: string): Promise<void> {
+    const locked = await client.query("SELECT id FROM tasks WHERE id = $1 FOR UPDATE", [taskId]);
+    if (!locked.rows.length) throw new TaskNotFoundError(taskId);
   }
 
   private async ensureTaskExists(

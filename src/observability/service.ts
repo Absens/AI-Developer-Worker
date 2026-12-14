@@ -1,3 +1,5 @@
+import { startPreviewCleanup } from "../integrations/acceptancePreview.js";
+import type { QualityMergeRequest } from "./premergeApi.js";
 import type { ManagedSettingsService } from "../domain/settings/service.js";
 import type {
   ObservabilityConfig,
@@ -128,6 +130,7 @@ class RuntimeObservabilityService implements ObservabilityService {
   private ready = false;
   private readinessReason = "startup pending";
   private started = false;
+  private stopPreviewCleanup?: () => void;
 
   constructor(
     readonly config: ObservabilityConfig,
@@ -139,6 +142,7 @@ class RuntimeObservabilityService implements ObservabilityService {
     settings?: ManagedSettingsService,
     memory?: () => import("../domain/memoryStore.js").FileMemoryStore | undefined,
     workspace?: import("../domain/aiWorkspace.js").AiWorkspace,
+    qualityMergeRequest?: QualityMergeRequest,
   ) {
     this.metrics = new InMemoryMetricsRegistry();
     this.events = new InMemoryEventStore(config, this.metrics, logger);
@@ -157,7 +161,7 @@ class RuntimeObservabilityService implements ObservabilityService {
       taskTracker,
       projectManager,
       telegramWebhook,
-      settings, memory, workspace,
+      settings, memory, workspace, qualityMergeRequest,
     });
     this.metrics.setGauge("ai_developer_build_info", {
       version: process.env.npm_package_version ?? "unknown",
@@ -172,6 +176,7 @@ class RuntimeObservabilityService implements ObservabilityService {
     this.started = true;
     try {
       await this.server.start();
+      if (this.config.taskTrackerUi.enabled) this.stopPreviewCleanup = startPreviewCleanup();
       this.logger.info("Observability server started.", {
         host: this.config.host,
         port: this.config.port,
@@ -207,6 +212,7 @@ class RuntimeObservabilityService implements ObservabilityService {
 
   async stop(): Promise<void> {
     this.markNotReady("shutting down");
+    this.stopPreviewCleanup?.();
     await this.server.stop();
   }
 
@@ -471,6 +477,7 @@ export const createObservabilityService = (
   settings?: ManagedSettingsService,
   memory?: () => import("../domain/memoryStore.js").FileMemoryStore | undefined,
   workspace?: import("../domain/aiWorkspace.js").AiWorkspace,
+  qualityMergeRequest?: QualityMergeRequest,
 ): ObservabilityService => {
   const resolved = config ?? defaultObservabilityConfig();
   if (!resolved.enabled && !resolved.taskTrackerUi.enabled) {
@@ -483,6 +490,6 @@ export const createObservabilityService = (
     taskTracker,
     projectManager,
     telegramWebhook,
-    settings, memory, workspace,
+    settings, memory, workspace, qualityMergeRequest,
   );
 };

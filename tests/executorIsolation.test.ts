@@ -1,9 +1,11 @@
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runQualityGates } from "../src/domain/qualityGates.js";
+import { captureAcceptancePreview, readAsset, deleteBuild } from "../src/integrations/acceptancePreviewStore.js";
 import { buildIsolatedCodexCommand, readCodexOutput } from "../src/integrations/codex/isolation.js";
 import { CliCodexRunner } from "../src/integrations/codex/runner.js";
 import type { AppConfig } from "../src/models/types.js";
@@ -105,6 +107,34 @@ describe.runIf(process.env.WORKER_TEST_BUBBLEWRAP === "1")("Real Linux executor 
     expect(results.filter(result => result.status === "passed")).toHaveLength(3);
     expect(await readFile(join(cwd, "source"), "utf8")).toBe("current");
     expect(existsSync(join(cwd, "compiled"))).toBe(false);
+  });
+
+  it("captures only the isolated build of the candidate Git tree before cleanup", async () => {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+    git("init", "--template=", "-b", "main");
+    await writeFile(join(cwd, "page"), "<h1>New build</h1>");
+    git("add", "page");
+    const tree = git("write-tree");
+    await writeFile(join(cwd, "page"), "a later edit");
+    await mkdir(join(cwd, "dist"));
+    await writeFile(join(cwd, "dist/index.html"), "stale");
+    vi.stubEnv("WORKER_PREVIEW_ROOT", join(root, "preview"));
+    const config = {
+      repoPath: cwd, lintCommand: 'test ! -e .git && test ! -e dist && test -z "$GITLAB_TOKEN"',
+      testCommand: "grep -q 'New build' page", buildCommand: "mkdir dist && cp page dist/index.html",
+    } as AppConfig;
+    let workspace: string | undefined;
+    const checks = await runQualityGates(config, { cwd, validationTree: tree, onValidated: async path => {
+      workspace = path;
+      const preview = await captureAcceptancePreview(path, "dist", "/");
+      try {
+        expect((await readAsset(preview, "/", true)).body.toString()).toBe("<h1>New build</h1>");
+      } finally { await deleteBuild(preview); }
+    } });
+    expect(checks.filter(c => c.status === "failed")).toEqual([]);
+    expect(workspace).toBeTruthy();
+    expect(existsSync(workspace!)).toBe(false);
+    expect(await readFile(join(cwd, "dist/index.html"), "utf8")).toBe("stale");
   });
 
   it("times out even with a background child and cleans up on errors", async () => {

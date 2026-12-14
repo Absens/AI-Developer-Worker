@@ -144,11 +144,20 @@ export interface RequestReworkInput {
   expectedUpdatedAt: string;
 }
 
+export interface PremergeDecisionInput extends RequestReworkInput {
+  expectedCommit: string;
+  expectedValidationId: string;
+  expectedMergeRequestIid: number;
+  confirmedCriteria: string[];
+}
+
 export interface TaskStatusChangeInput {
   expectedUpdatedAt?: string;
   expectedStatus?: TaskStatus;
   expectedRevisionNumber?: number;
   actor?: TaskActor;
+  /** Fresh GitLab response required to complete tasks with pre-merge acceptance. */
+  mergedRequest?: MergeRequestInfo;
 }
 
 export interface ExternalTaskFieldUpdateInput {
@@ -839,6 +848,7 @@ export type QualityTask = Pick<TaskRecord,
 export interface TaskTrackerClient {
   qualityTasks?(repository?: string): Promise<QualityTask[]>;
   requestRework?(taskId: string, input: RequestReworkInput): Promise<void>;
+  decidePremerge?(taskId: string, decision: "approve" | "rework", input: PremergeDecisionInput): Promise<void>;
   consoleTasks?(since: string, repository?: string): Promise<ConsoleTask[]>;
   prioritize?(id: string, priority: string, actor: TaskActor): Promise<void>;
   getRepositoryTaskSummary?(repositoryName: string, waitingLimit: number, since?: Date): Promise<RepositoryTaskSummary>;

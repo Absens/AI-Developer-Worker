@@ -21,6 +21,9 @@ export interface ProjectDefinition {
   coverageCommand?: string;
   coverageReportFile?: string;
   minCoveragePercent?: number;
+  premergeAcceptanceEnabled?: boolean;
+  previewDir?: string;
+  previewPath?: string;
   visualQaDir?: string;
   visualQaPath?: string;
   economyModel?: string;

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, mkdtemp, open, opendir, readlink, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, open, opendir, readlink, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
@@ -68,18 +68,20 @@ async function copyRef(source: string, dest: string, ref: string): Promise<void>
 
 interface Blob { file: string; oid: string; size: number; mode: number }
 
-async function exportTree(source: string, branch: string, gitDir: string, work: string, limit: Limit) {
+async function exportTree(source: string, selection: { branch: string } | { tree: string }, gitDir: string, work: string, limit: Limit) {
   const repo = join(source, ".git");
   if (!(await lstat(repo)).isDirectory()) throw invalid();
   const objects = join(repo, "objects");
   await checkObjects(objects, limit);
-  const ref = "refs/remotes/origin/" + branch;
+  const ref = "branch" in selection ? "refs/remotes/origin/" + selection.branch : undefined;
   // Give Git an inert metadata directory, with no hooks, attributes, remotes or
   // index. Git resolves loose and packed references, including after git gc.
   await mkdir(join(gitDir, "refs"), { recursive: true });
   await writeFile(join(gitDir, "HEAD"), "ref: refs/heads/unused\n");
-  await copyRef(repo, gitDir, "packed-refs");
-  await copyRef(repo, gitDir, ref);
+  if (ref) {
+    await copyRef(repo, gitDir, "packed-refs");
+    await copyRef(repo, gitDir, ref);
+  }
   const env = {
     PATH: "/usr/local/bin:/usr/bin:/bin", GIT_DIR: gitDir, GIT_OBJECT_DIRECTORY: objects,
     GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ALLOW_PROTOCOL: "",
@@ -93,14 +95,16 @@ async function exportTree(source: string, branch: string, gitDir: string, work: 
     command.child.stdin?.end(input);
     return (await command).stdout;
   }
-  const lookup = () => git(["show-ref", "--verify", "--hash", ref]);
+  const lookup = () => "tree" in selection
+    ? git(["rev-parse", "--verify", selection.tree + "^{tree}"])
+    : git(["show-ref", "--verify", "--hash", ref!]);
   const sha = (await lookup().catch(async () => {
     // A SHA-256 repository needs its object format specified in the private config.
     await writeFile(join(gitDir, "config"), "[core]\nrepositoryFormatVersion = 1\n[extensions]\nobjectFormat = sha256\n");
     return lookup();
   })).toString().trim();
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) throw invalid();
-  const tree = await git(["ls-tree", "-rlz", sha + "^{commit}", "--"]);
+  const tree = await git(["ls-tree", "-rlz", sha + ("tree" in selection ? "^{tree}" : "^{commit}"), "--"]);
   const entries = new TextDecoder("utf-8", { fatal: true }).decode(tree).split("\0");
   if (entries.pop() !== "" || entries.length > 50_000) throw invalid();
 
@@ -133,7 +137,7 @@ async function exportTree(source: string, branch: string, gitDir: string, work: 
     const [, mode, oid, length, path] = match;
     const parts = path!.split("/");
     if (parts.length > 100 || parts.some(p => !p || p === "." || p === ".." || p.includes("\\"))) throw invalid();
-    if (parts.some(confidential) || parts[0] === "node_modules") continue;
+    if (parts.some(confidential) || parts.includes("node_modules")) continue;
     const bytes = Number(length);
     if (bytes > 64 * MiB) throw invalid();
     limit.count(bytes);
@@ -161,39 +165,43 @@ async function emptyRoot(path: string) {
   }
 }
 
-async function copyRegular(input: string, output: string, limit: Limit) {
+type ModuleLinks = Map<string, Map<string, string>>;
+
+async function copyRegular(input: string, output: string, limit: Limit, links?: ModuleLinks) {
   const handle = await open(input, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const info = await handle.stat();
+    const info = await handle.stat({ bigint: true });
     if (!info.isFile()) throw invalid();
-    limit.count(info.size);
-    // A hard link can disguise a credential under an innocuous name.
-    if (info.nlink !== 1) return;
-    await copyFile("/proc/self/fd/" + handle.fd, output, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
-    const mode = info.mode & 0o111 ? 0o755 : 0o644;
-    if ((info.mode & 0o7777) !== mode) await chmod(output, mode);
+    limit.count(Number(info.size));
+    let targets: Iterable<string> = [output];
+    if (info.nlink !== 1n) {
+      // npm can hard-link a CLI (e.g. esbuild) to its platform binary. Require
+      // every name to be independently admitted within this one dependency tree.
+      if (!links || info.nlink < 2n) return;
+      const key = `${info.dev}:${info.ino}:${info.ctimeNs}:${info.nlink}`;
+      const parent = await stat(dirname(input), { bigint: true });
+      const names = links.get(key) ?? new Map<string, string>();
+      names.set(`${parent.dev}:${parent.ino}:${basename(input)}`, output);
+      links.set(key, names);
+      if (names.size !== Number(info.nlink)) return;
+      links.delete(key);
+      targets = names.values();
+    }
+    const mode = info.mode & 0o111n ? 0o755 : 0o644;
+    for (const target of targets) {
+      await copyFile("/proc/self/fd/" + handle.fd, target, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+      if (Number(info.mode & 0o7777n) !== mode) await chmod(target, mode);
+    }
   } finally { await handle.close(); }
 }
 
 async function copyFiles(source: string, dest: string, limit: Limit, modulesOnly: boolean) {
   await checkDirectory(source);
   if (!isAbsolute(dest) || dest === source || inside(source, dest) || inside(dest, source)) throw invalid();
-  if (modulesOnly) {
-    await checkDirectory(dest);
-    source = join(source, "node_modules");
-    dest = join(dest, "node_modules");
-    const installed = await lstat(source).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw invalid();
-      return undefined;
-    });
-    if (!installed) return;
-    if (!installed.isDirectory()) throw invalid();
-    await mkdir(dest);
-  } else {
-    await emptyRoot(dest);
-  }
+  if (modulesOnly) await checkDirectory(dest);
+  else await emptyRoot(dest);
   const links: { file: string; target: string }[] = [];
-  async function visit(input: string, output: string, depth: number) {
+  async function visit(input: string, output: string, depth: number, hardLinks?: ModuleLinks) {
     if (depth > 100) throw invalid();
     const dir = await open(input, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     try {
@@ -203,7 +211,7 @@ async function copyFiles(source: string, dest: string, limit: Limit, modulesOnly
       const flush = async () => {
         // Wait for every in-flight write before closing the descriptor or cleaning up.
         const writes = await Promise.allSettled(files.splice(0).map(name =>
-          copyRegular(join(pinned, name), join(output, name), limit)));
+          copyRegular(join(pinned, name), join(output, name), limit, hardLinks)));
         if (writes.some(result => result.status === "rejected")) throw invalid();
       };
       for await (const entry of await opendir(pinned)) {
@@ -219,7 +227,7 @@ async function copyFiles(source: string, dest: string, limit: Limit, modulesOnly
           const file = join(output, name);
           if (entry.isDirectory()) {
             await mkdir(file);
-            await visit(from, file, depth + 1);
+            await visit(from, file, depth + 1, hardLinks);
           } else if (entry.isSymbolicLink() && basename(output) === ".bin" && basename(dirname(output)) === "node_modules") {
             const link = await readlink(from);
             const target = resolve(output, link);
@@ -231,7 +239,50 @@ async function copyFiles(source: string, dest: string, limit: Limit, modulesOnly
       limit.remaining();
     } finally { await dir.close(); }
   }
-  await visit(source, dest, 0);
+
+  // Pin every source component. O_NOFOLLOW on node_modules alone would still
+  // follow a redirected parent such as apps/web.
+  async function addModules(input: string, output: string, parts: string[]) {
+    const dir = await open(input, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
+      .catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+    if (!dir) return;
+    try {
+      const pinned = "/proc/self/fd/" + dir.fd;
+      const part = parts.shift();
+      if (part) {
+        await addModules(join(pinned, part), output, parts);
+        return;
+      }
+      const modules = join(pinned, "node_modules");
+      const installed = await lstat(modules).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      if (!installed) return;
+      if (!installed.isDirectory()) throw invalid();
+      const target = join(output, "node_modules");
+      await mkdir(target);
+      await visit(modules, target, 0, new Map());
+    } finally { await dir.close(); }
+  }
+
+  // Discover projects in the fresh snapshot or clone, never in the dirty checkout.
+  async function copyPackageDependencies(output: string, depth: number) {
+    if (depth > 100) throw invalid();
+    let project = depth === 0;
+    for await (const entry of await opendir(output)) {
+      limit.remaining();
+      if (entry.isFile() && entry.name === "package.json") project = true;
+      if (entry.isDirectory() && entry.name !== "node_modules" && !confidential(entry.name)) {
+        await copyPackageDependencies(join(output, entry.name), depth + 1);
+      }
+    }
+    if (project) await addModules(source, output, relative(dest, output).split(sep));
+  }
+
+  if (modulesOnly) await copyPackageDependencies(dest, 0);
+  else await visit(source, dest, 0);
   // Only link directly to an ordinary file that was independently copied.
   for (const { file, target } of links) {
     limit.remaining();
@@ -246,7 +297,7 @@ export async function copyProjectFiles(source: string, target: string): Promise<
   await copyFiles(source, target, new Limit(), false);
 }
 
-/** Populate only the root node_modules of a fresh clone. Never merge with an existing directory. */
+/** Populate installed dependencies for the root and nested packages of a fresh clone. Never merge with an existing directory. */
 export async function copyDependencies(source: string, target: string): Promise<void> {
   await copyFiles(source, target, new Limit(), true);
 }
@@ -256,6 +307,18 @@ export async function withDiagnosticWorkspace<T>(source: string, baseBranch: str
   if (typeof baseBranch !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,199}$/.test(baseBranch) || baseBranch === "HEAD" ||
       baseBranch.includes("..") || baseBranch.endsWith(".") ||
       baseBranch.split("/").some(part => !part || part.startsWith(".") || part.endsWith(".lock"))) throw invalid();
+  return withSnapshot(source, { branch: baseBranch }, run);
+}
+
+/** An uncommitted candidate tree from a private Git index, including new, non-ignored files. */
+export async function withGitTreeWorkspace<T>(source: string, tree: string, run: (path: string) => Promise<T>): Promise<T> {
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree)) throw invalid();
+  return withSnapshot(source, { tree }, run);
+}
+
+async function withSnapshot<T>(
+  source: string, selection: { branch: string } | { tree: string }, run: (path: string) => Promise<T>,
+): Promise<T> {
   const temp = await realpath(tmpdir());
   await checkDirectory(source);
   if (temp === source || inside(source, temp)) throw invalid();
@@ -266,7 +329,7 @@ export async function withDiagnosticWorkspace<T>(source: string, baseBranch: str
     try {
       const limit = new Limit();
       await mkdir(work);
-      await exportTree(source, baseBranch, metadata, work, limit);
+      await exportTree(source, selection, metadata, work, limit);
       await rm(metadata, { recursive: true, force: true });
       await copyFiles(source, work, limit, true);
       limit.remaining();

@@ -11,6 +11,8 @@ import { withRetry } from "../../utils/retry.js";
 
 interface GitLabMergeRequestResponse {
   sha?: string | null;
+  draft?: boolean;
+  work_in_progress?: boolean;
   id: number;
   iid: number;
   web_url: string;
@@ -52,6 +54,11 @@ interface GitLabNoteResponse {
   };
 }
 
+// GitLab's documented title markers and the legacy WIP spelling. A bare word
+// such as "Drafting" must never be treated as an instruction to rewrite a title.
+const draftPrefix = /^(?:(?:draft|wip):|\[(?:draft|wip)\]|\((?:draft|wip)\))\s*/i;
+const commitSha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+
 const toMergeRequestInfo = (
   payload: GitLabMergeRequestResponse,
 ): MergeRequestInfo => ({
@@ -59,6 +66,7 @@ const toMergeRequestInfo = (
   iid: payload.iid,
   url: payload.web_url,
   title: payload.title,
+  draft: payload.draft ?? payload.work_in_progress ?? draftPrefix.test(payload.title),
   sourceBranch: payload.source_branch,
   ...(payload.sha ? { sourceSha: payload.sha } : {}),
   targetBranch: payload.target_branch,
@@ -204,6 +212,60 @@ export class GitLabApiClient implements GitLabService {
     }
   }
 
+  async setMergeRequestDraft(iid: number, draft: boolean, expectedSha: string): Promise<MergeRequestInfo> {
+    if (!Number.isSafeInteger(iid) || iid < 1 || typeof draft !== "boolean" ||
+        typeof expectedSha !== "string" || !commitSha.test(expectedSha)) {
+      throw new Error("Invalid merge request or source commit.");
+    }
+
+    // The title endpoint has no SHA compare-and-swap. Check the live MR before
+    // writing, verify the response and read it back without replaying stale PUTs.
+    const matches = (mr: MergeRequestInfo | null): mr is MergeRequestInfo =>
+      mr !== null && mr.iid === iid && mr.state === "opened" && !mr.mergedAt && !mr.closedAt &&
+      mr.sourceSha === expectedSha && typeof mr.draft === "boolean" &&
+      typeof mr.sourceBranch === "string" && !!mr.sourceBranch && typeof mr.targetBranch === "string" && !!mr.targetBranch &&
+      (draft || mr.targetBranch === this.config.baseBranch) && typeof mr.title === "string" && !!mr.title.trim();
+    let releasing = false;
+    try {
+      const current = await this.getMergeRequest(iid);
+      if (!matches(current)) throw new Error("Merge request changed before update.");
+      if (current.draft === draft && (draft || !draftPrefix.test(current.title))) return current;
+
+      const cleanTitle = current.title.replace(draftPrefix, "");
+      const title = draft ? `Draft: ${cleanTitle}` : cleanTitle;
+      if (!title.trim() || title === current.title || draftPrefix.test(title) !== draft) {
+        throw new Error("Ambiguous draft marker.");
+      }
+
+      const confirmed = (mr: MergeRequestInfo | null): mr is MergeRequestInfo =>
+        matches(mr) && mr.id === current.id && mr.sourceBranch === current.sourceBranch &&
+        mr.targetBranch === current.targetBranch && mr.draft === draft && mr.title === title;
+      releasing = !draft;
+      const updated = await this.request<GitLabMergeRequestResponse>(
+        `/projects/${encodeURIComponent(this.config.gitlabProjectId)}/merge_requests/${iid}`,
+        { method: "PUT", body: { title } },
+      );
+      if (!confirmed(toMergeRequestInfo(updated))) throw new Error("Unexpected merge request update.");
+      const verified = await this.getMergeRequest(iid);
+      if (!confirmed(verified)) throw new Error("Merge request changed after update.");
+      return verified;
+    } catch {
+      if (releasing) {
+        // Even a lost response may have cleared Draft. Re-read the current title
+        // and commit, including a concurrent push. A Draft write never recurses.
+        try {
+          const live = await this.getMergeRequest(iid);
+          if (live?.iid === iid && live.state === "opened" && live.sourceSha && !live.draft) {
+            await this.setMergeRequestDraft(iid, true, live.sourceSha);
+          }
+        } catch {
+          this.logger.warn("Could not confirm restoration of GitLab Draft status.", { iid });
+        }
+      }
+      throw new TemporaryIntegrationError("Could not confirm GitLab Draft status for the expected source commit.");
+    }
+  }
+
   async createMergeRequest(input: {
     sourceBranch: string;
     targetBranch: string;
@@ -320,7 +382,7 @@ export class GitLabApiClient implements GitLabService {
         return (await response.json()) as T;
       },
       {
-        retries: 3,
+        retries: options.method === "PUT" ? 0 : 3,
         delayMs: 500,
         label: `gitlab:${path}`,
         logger: this.logger,

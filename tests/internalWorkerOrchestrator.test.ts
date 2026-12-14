@@ -1,3 +1,4 @@
+import { qualityReport } from "../src/domain/qualityCenter.js";
 import { describe, expect, it, vi } from "vitest";
 
 import { InternalWorkerOrchestrator } from "../src/domain/internalWorkerOrchestrator.js";
@@ -1138,4 +1139,141 @@ it("starts a fresh analysis and branch after the merged result was returned for 
   expect(gitlab.createCalls).toEqual(["feature/ai-task-internal-1", "feature/ai-task-internal-1-rework-1"]);
   expect(result.status).toBe("review");
   expect(result.events.filter(e => e.kind === "quality_published").map(e => e.payload?.revision)).toEqual([1,2]);
+});
+
+async function premergeFixture() {
+  const tracker = new InMemoryTaskTrackerClient();
+  const task = await tracker.createTask(baseTaskInput({ acceptanceCriteria: ["All tests pass", "Task is handled."] }));
+  const git = Object.assign(new FakeGitService(), { getReviewBaseSha: async () => "b".repeat(40) });
+  git.getHeadSha = async () => String(git.commits.length).padStart(40, "a");
+  const gitlab = Object.assign(new FakeGitLabService(), {
+    setMergeRequestDraft: vi.fn(async (iid: number, draft: boolean, expectedSha: string) => {
+      const current = gitlab.mergeRequestsByIid[iid]!;
+      expect(current.sourceSha).toBe(expectedSha);
+      current.draft = draft;
+      return { ...current };
+    }),
+  });
+  const create = gitlab.createMergeRequest.bind(gitlab);
+  gitlab.createMergeRequest = async input => {
+    const mr = { ...await create(input), sourceSha: await git.getHeadSha(), draft: input.title.startsWith("Draft:") };
+    gitlab.mergeRequestsByIid[mr.iid] = mr;
+    return { ...mr };
+  };
+  gitlab.findOpenMergeRequestByBranch = async () => {
+    const mr = gitlab.mergeRequestsByIid[100];
+    return mr ? { ...mr } : null;
+  };
+  git.push = async branch => {
+    git.pushes.push(branch);
+    const mr = gitlab.mergeRequestsByIid[100];
+    if (mr) mr.sourceSha = await git.getHeadSha();
+  };
+  const codex = new FakeCodexRunner(git);
+  const initial = codex.runInitial.bind(codex);
+  const process = { stdout: "", stderr: "", exitCode: 0 };
+  codex.runInitial = async (prompt, observer, options) => {
+    if (options?.agent === "acceptance-planner") {
+      expect(options.sandbox).toBe("read-only");
+      const { criteria } = JSON.parse(prompt.split("\n").at(-1)!);
+      return { process, finalMessage: JSON.stringify({ criteria: criteria.map((c: { id: string; text: string }) =>
+        ({ ...c, check: "Проверить ожидаемый результат.", scenario: null })) }) };
+    }
+    if (!prompt.includes("independent code reviewer")) return initial(prompt, observer, options);
+    return { process, finalMessage: JSON.stringify({ commit: await git.getHeadSha(), verdict: "approve",
+      summary: "Ready to test.", checks: Object.fromEntries(["product","architecture","logic","security","qa","ui"]
+        .map(k => [k, { status: "passed", reason: "Reviewed." }])), blockers: [], warnings: [] }) };
+  };
+  const orchestrator = new InternalWorkerOrchestrator(createGlobalConfig(), [
+    { profile, config: createAppConfig({ premergeAcceptanceEnabled: true }), git, gitlab, codex },
+  ], tracker, new Logger());
+  const read = () => tracker.getTask(task.id);
+  await orchestrator.runOnce();
+  const result = await read();
+  expect(result.status).toBe("review");
+  const report = qualityReport(result).premerge!;
+  expect(report).toMatchObject({ approved: false, canApprove: true, canRework: true,
+    criteria: [{ id: "C1", status: "passed", gate: "tests" }, { id: "C2", status: "manual" }] });
+  const mr = gitlab.mergeRequestsByIid[100]!;
+  expect(mr.draft).toBe(true);
+  const decide = (action: "approve" | "rework", reason = "Проверено вручную.") => tracker.decidePremerge(task.id, action, {
+    expectedRevisionNumber: 1, expectedUpdatedAt: result.updatedAt, expectedCommit: report.commit,
+    expectedValidationId: report.validationId, expectedMergeRequestIid: report.iid,
+    actor: human, reason, confirmedCriteria: action === "approve" ? ["C2"] : [],
+  });
+  return { orchestrator, read, mr, git, gitlab, codex, decide, report };
+}
+
+describe("приёмка до слияния в GitLab", () => {
+  it("оставляет MR в Draft до решения человека и завершает задачу после слияния того же SHA", async () => {
+    const { orchestrator, read, mr, decide, gitlab, report } = await premergeFixture();
+    await orchestrator.runOnce();
+    expect(gitlab.setMergeRequestDraft).not.toHaveBeenCalled();
+    await decide("approve");
+    await orchestrator.runOnce();
+    expect(gitlab.setMergeRequestDraft).toHaveBeenCalledWith(mr.iid, false, report.commit);
+    const ready = await read();
+    expect(ready.status).toBe("review");
+    expect(qualityReport(ready).premerge).toMatchObject({ approved: true, released: true });
+    mr.state = "merged";
+    await orchestrator.runOnce();
+    const merged = await read();
+    expect(merged.status).toBe("done");
+    expect(merged.events.filter(e => e.kind === "premerge_merged")).toHaveLength(1);
+  });
+
+  it("возвращает в работу ту же ветку и проверяет замечание вместе с исходными критериями", async () => {
+    const { orchestrator, read, decide, git, gitlab, codex, report } = await premergeFixture();
+    const reason = "При сохранении должны оставаться выбранные фильтры";
+    await decide("rework", reason);
+    await orchestrator.runOnce();
+    const next = qualityReport(await read());
+    expect(next.status).toBe("review");
+    expect(next.revision).toBe(2);
+    expect(next.premerge?.criteria.map(c => c.text)).toEqual(["All tests pass", "Task is handled.", reason]);
+    expect(next.premerge?.approved).toBe(false);
+    expect(next.premerge?.commit).not.toBe(report.commit);
+    expect(next.premerge?.validationId).not.toBe(report.validationId);
+    expect(codex.resumeCalls).toBe(2);
+    expect(gitlab.createCalls).toHaveLength(1);
+    expect(git.pushes).toEqual([gitlab.createCalls[0], gitlab.createCalls[0]]);
+  });
+
+  it("возвращает одобренный MR в Draft и требует повторной приёмки после исправления по замечанию GitLab", async () => {
+    const { orchestrator, read, mr, decide, gitlab, report } = await premergeFixture();
+    await decide("approve");
+    await orchestrator.runOnce();
+    expect(mr.draft).toBe(false);
+    gitlab.discussionsByIid[mr.iid] = [{
+      id: "after-approval", individualNote: false, resolved: false,
+      notes: [{ id: 101, body: "Исправьте поведение кнопки", authorUsername: "reviewer", system: false,
+        resolvable: true, resolved: false, createdAt: "2026-05-18T15:14:12.667Z",
+        position: { newPath: "src/example.ts", newLine: 12 } }],
+    }];
+    await orchestrator.runOnce();
+    const updated = await read();
+    expect(gitlab.setMergeRequestDraft).toHaveBeenLastCalledWith(mr.iid, true, report.commit);
+    expect(mr.draft).toBe(true);
+    expect(mr.sourceSha).not.toEqual(report.commit);
+    expect(updated.events.filter(e => e.kind === "acceptance_plan")).toHaveLength(1);
+    expect(qualityReport(updated).premerge).toMatchObject({
+      commit: mr.sourceSha, approved: false, released: false, canApprove: true, criteria: report.criteria,
+    });
+  });
+
+  it("останавливает выдачу разрешения при внешней замене коммита", async () => {
+    const { orchestrator, read, mr, decide, gitlab } = await premergeFixture();
+    await decide("approve");
+    mr.sourceSha = "f".repeat(40);
+    await orchestrator.runOnce();
+    expect((await read()).status).toBe("awaiting_human");
+    expect(gitlab.setMergeRequestDraft).not.toHaveBeenCalled();
+  });
+
+  it("не принимает слияние в обход черновика", async () => {
+    const { orchestrator, read, mr } = await premergeFixture();
+    mr.state = "merged";
+    await orchestrator.runOnce();
+    expect(qualityReport(await read())).toMatchObject({ status: "human_testing", canAccept: false, canRework: true });
+  });
 });

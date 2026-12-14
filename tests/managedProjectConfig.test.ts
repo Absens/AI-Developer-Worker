@@ -84,4 +84,12 @@ it("uses the pinned gates and repair budget instead of newly saved settings", ()
     ...snapshot,
     active: { ...active, definition: original },
   }).config.maxReviewFixAttempts).toBe(original.maxFixAttempts);
+  const preview = { premergeAcceptanceEnabled: true, buildCommand: "npm run build", previewDir: "dist", previewPath: "/docs" };
+  const runtime = buildManagedProjectRuntimeConfig(fleet, repoPath, {
+    ...snapshot, active: { ...active, definition: { ...original, ...preview } },
+  });
+  expect(runtime.profile).toMatchObject(preview);
+  expect(runtime.config).toMatchObject(preview);
+  expect(runtime.config.visualQaDir).toBeUndefined();
+  expect(config.premergeAcceptanceEnabled).toBe(false);
 });

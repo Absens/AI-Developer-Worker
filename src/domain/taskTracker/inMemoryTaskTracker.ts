@@ -1,4 +1,7 @@
-import { prepareRework, QUALITY_EVENT_SOURCES } from "./quality.js";
+import {
+  assertAppendableEvent, assertRevisionEditable, prepareReviewAction, prepareTaskCompletion, QUALITY_EVENT_SOURCES,
+  type ReviewAction,
+} from "./quality.js";
 import { latestUnambiguousQuestion } from "./clarification.js";
 import { randomUUID } from "node:crypto";
 
@@ -69,6 +72,7 @@ import type {
   MemoryContextRef,
   MergeRequestRecord,
   MergeRequestRecordInput,
+  PremergeDecisionInput,
   ProposalCleanupInput,
   ProposalCleanupResult,
   ProposalPolicyDecision,
@@ -782,6 +786,7 @@ export class InMemoryTaskTrackerClient implements TaskTrackerClient {
     if (input.expectedStatus !== undefined && task.status !== input.expectedStatus) {
       throw new TaskWriteConflictError(taskId, "status", input.expectedStatus, task.status);
     }
+    assertRevisionEditable(task);
     const createdAt = this.nowIso();
     const revisionOwner = requireRevisionOwner(input.owner);
     const previous = task.revisions.at(-1);
@@ -1019,7 +1024,10 @@ export class InMemoryTaskTrackerClient implements TaskTrackerClient {
         for (const event of task.events) {
           const source = QUALITY_EVENT_SOURCES.get(event.kind);
           if (source === undefined || (source && source !== event.source)) continue;
-          if ((latest.get(event.kind)?.createdAt ?? "") <= event.createdAt) latest.set(event.kind, event);
+          if ((latest.get(event.kind)?.createdAt ?? "") > event.createdAt) continue;
+          // Map.set alone keeps the first occurrence's position for equal timestamps.
+          latest.delete(event.kind);
+          latest.set(event.kind, event);
         }
         const events = [...latest.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
         return clone({ id, title, status, repositoryName, updatedAt, riskFactors, events,
@@ -1028,11 +1036,26 @@ export class InMemoryTaskTrackerClient implements TaskTrackerClient {
   }
 
   async requestRework(taskId: string, input: RequestReworkInput): Promise<void> {
+    this.applyReviewAction(taskId, { stage: "postmerge", input });
+  }
+
+  async decidePremerge(taskId: string, decision: "approve" | "rework", input: PremergeDecisionInput): Promise<void> {
+    this.applyReviewAction(taskId, { stage: "premerge", decision, input });
+  }
+
+  // Keep the check and writes synchronous so no competing decision can interleave.
+  private applyReviewAction(taskId: string, action: ReviewAction): void {
     const task = this.requireTask(taskId);
     const now = this.now();
     const leased = [...this.leases.values()].some(lease => lease.taskId === taskId && isLeaseActiveAt(lease, now));
-    const { revision, comment, events } = prepareRework(task, input, now.toISOString(), leased, text => this.redact(text));
+    const change = prepareReviewAction(task, action, now.toISOString(), leased, text => this.redact(text));
+    if ("approval" in change) {
+      task.events.push(this.redact(change.approval));
+      task.updatedAt = change.approval.createdAt;
+      return;
+    }
     assertReadyFields(task);
+    const { revision, comment, events } = change;
     task.revisions.push(revision);
     task.comments.push(comment);
     task.events.push(...events);
@@ -1048,6 +1071,7 @@ export class InMemoryTaskTrackerClient implements TaskTrackerClient {
   }
 
   async appendEvent(taskId: string, input: TaskEventInput): Promise<void> {
+    assertAppendableEvent(taskId, input);
     const task = this.requireTask(taskId);
     const createdAt = input.createdAt ?? this.nowIso();
     const event: TaskEvent = this.redact({
@@ -1130,6 +1154,7 @@ export class InMemoryTaskTrackerClient implements TaskTrackerClient {
     assertValidTaskStatusTransition(task.status, status);
     const previousStatus = task.status;
     const createdAt = this.nowIso();
+    const merged = status === "done" ? prepareTaskCompletion(task, input, createdAt) : undefined;
     task.status = status;
     task.updatedAt = createdAt;
     task.events.push(this.redact({
@@ -1142,6 +1167,7 @@ export class InMemoryTaskTrackerClient implements TaskTrackerClient {
       payload: { from: previousStatus, to: status },
       createdAt,
     }));
+    if (merged) task.events.push(this.redact(merged));
   }
 
   async recordDecision(

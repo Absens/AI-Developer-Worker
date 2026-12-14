@@ -15,6 +15,9 @@ export interface ProjectDefinitionDto {
   testCommand: string; lintCommand: string; buildCommand?: string; typeCheckCommand?: string;
   securityScanCommand?: string; sastCommand?: string; coverageCommand?: string; visualQaDir?: string;
   visualQaPath?: string;
+  premergeAcceptanceEnabled?: boolean;
+  previewDir?: string;
+  previewPath?: string;
   economyModel?: string;
   tokenBudget?: number;
   teamModeEnabled?: boolean;

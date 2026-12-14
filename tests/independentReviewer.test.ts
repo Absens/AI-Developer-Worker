@@ -17,7 +17,7 @@ const setup = (message = JSON.stringify(approved), team: Pick<AppConfig, "teamMo
     getReviewBaseSha: async () => "b".repeat(40), push } as unknown as GitService;
   const runInitial = vi.fn(async (): Promise<CodexExecution> => ({ process: { exitCode: 0, stdout: "", stderr: "" }, finalMessage: message }));
   const codex = { runInitial } as unknown as CodexRunner;
-  const run = (enabled = true, memory?: EngineeringMemory) => reviewAndPush({ memory, config: { ...team, independentReviewerEnabled: enabled },
+  const run = (enabled = true, memory?: EngineeringMemory, expectedCommit?: string) => reviewAndPush({ memory, expectedCommit, config: { ...team, independentReviewerEnabled: enabled },
     git, codex, branch: "feature/test", issue: { title: "Test", description: "Test" }, record });
   return { push, run, record, getHeadSha, runInitial };
 };
@@ -34,6 +34,20 @@ it("refuses a different HEAD even with a valid approval", async () => {
   f.getHeadSha.mockResolvedValueOnce(commit).mockResolvedValueOnce("d".repeat(40));
   await expect(f.run()).rejects.toThrow(/changed/);
   expect(f.push).not.toHaveBeenCalled();
+});
+it.each([true, false])("blocks changed or invalid validation SHAs before review or push (review %s)", async enabled => {
+  const f = setup();
+  await expect(f.run(enabled, undefined, "d".repeat(40))).rejects.toThrow(/changed after validation/);
+  f.getHeadSha.mockResolvedValueOnce("HEAD");
+  await expect(f.run(enabled, undefined, "HEAD")).rejects.toThrow(/changed after validation/);
+  expect(f.runInitial).not.toHaveBeenCalled();
+  expect(f.push).not.toHaveBeenCalled();
+});
+it.each([true, false])("pins a validated SHA even if review is optional (review %s)", async enabled => {
+  const f = setup();
+  await f.run(enabled, undefined, commit);
+  expect(f.runInitial).toHaveBeenCalledTimes(enabled ? 1 : 0);
+  expect(f.push).toHaveBeenCalledWith("feature/test", commit);
 });
 it("pins the push to the approved commit and redacts persisted warnings", async () => {
   const f = setup(JSON.stringify({ ...approved, warnings: ["TOKEN=sample-secret"] }));

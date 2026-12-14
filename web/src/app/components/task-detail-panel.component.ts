@@ -938,7 +938,7 @@ export class TaskDetailPanelComponent {
       case 'implementing': return 'Команда вносит изменения. Ход работы виден в истории событий.';
       case 'validating': return 'Идут автоматические проверки. Результаты появятся в отчёте о качестве.';
       case 'decomposing': return 'Команда разбивает работу на подзадачи.';
-      case 'review': return 'Проверьте отчёт о качестве и изменения в GitLab.';
+      case 'review': return 'Откройте отчёт о качестве и сверьте изменения с критериями задачи до слияния в GitLab.';
       case 'fixing_review': return 'Исполнитель исправляет замечания по результатам ревью.';
       case 'awaiting_human':
       case 'blocked': return this.mainAction() ? 'Когда препятствие устранено, возобновите задачу.' : 'Работа приостановлена до решения команды.';

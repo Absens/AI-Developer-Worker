@@ -316,3 +316,99 @@ describe("GitLabApiClient", () => {
     expect(replies).toEqual([{ body: "Fixed in commit abc123." }]);
   });
 });
+
+describe("pre-merge GitLab Draft protection", () => {
+  const sha = "a".repeat(40);
+  const nextSha = "b".repeat(40);
+  const opened = {
+    id: 101, iid: 17, state: "opened", sha, web_url: "https://gitlab/project/-/merge_requests/17",
+    title: "Draft: Replace dashboard", source_branch: "feature/dashboard", target_branch: "main",
+  };
+
+  async function mockGitLab(
+    behavior: (method: string, title: string | undefined, index: number) => { status?: number; mr: unknown },
+  ) {
+    const calls: { method: string; path: string; body: unknown }[] = [];
+    const gitlabUrl = await startServer(async (req, res) => {
+      const body = await readJsonBody(req);
+      const method = req.method!;
+      calls.push({ method, path: req.url!, body });
+      const { status, mr } = behavior(method, body?.title, calls.length);
+      res.setHeader("Content-Type", "application/json");
+      res.statusCode = status ?? 200;
+      res.end(JSON.stringify(mr));
+    });
+    const client = new GitLabApiClient(createConfig(gitlabUrl), new Logger());
+    return { client, calls };
+  }
+
+  it("preserves the requested Draft title on create and never calls merge", async () => {
+    const { client, calls } = await mockGitLab(() => ({ mr: opened }));
+    const created = await client.createMergeRequest({
+      sourceBranch: opened.source_branch, targetBranch: opened.target_branch, title: opened.title,
+    });
+    expect(created).toMatchObject({ draft: true, sourceSha: sha });
+    expect(calls).toEqual([{ method: "POST", path: "/api/v4/projects/1/merge_requests", body: {
+      source_branch: opened.source_branch, target_branch: opened.target_branch, title: opened.title,
+    } }]);
+  });
+
+  it.each([
+    [{ draft: true, title: "Dashboard" }, true],
+    [{ work_in_progress: true, title: "Dashboard" }, true],
+    [{ title: "[Draft] Dashboard" }, true],
+    [{ title: "(draft) Dashboard" }, true],
+    [{ title: "WIP: Dashboard" }, true],
+    [{ title: "Drafting a dashboard" }, false],
+    [{ title: "Dashboard [Draft]" }, false],
+  ] as const)("reads Draft status for %j", async (fields, expected) => {
+    const { client } = await mockGitLab(() => ({ mr: { ...opened, ...fields } }));
+    expect((await client.getMergeRequest(17))?.draft).toBe(expected);
+  });
+
+  it("preserves the current title, writes only the marker and verifies both directions", async () => {
+    let title = "[Draft] Recent human title";
+    const { client, calls } = await mockGitLab((method, value) => {
+      if (method === "PUT") title = value!;
+      return { mr: { ...opened, title, draft: title !== "Recent human title" } };
+    });
+    await expect(client.setMergeRequestDraft(17, false, sha)).resolves.toMatchObject({ draft: false });
+    await expect(client.setMergeRequestDraft(17, false, sha)).resolves.toMatchObject({ draft: false });
+    await expect(client.setMergeRequestDraft(17, true, sha)).resolves.toMatchObject({ draft: true });
+    expect(calls.map(c => c.method)).toEqual(["GET", "PUT", "GET", "GET", "GET", "PUT", "GET"]);
+    expect(calls.every(c => c.path === "/api/v4/projects/1/merge_requests/17")).toBe(true);
+    expect(calls.filter(c => c.method === "PUT").map(c => c.body)).toEqual([
+      { title: "Recent human title" }, { title: "Draft: Recent human title" },
+    ]);
+  });
+
+  it.each([
+    { state: "closed" }, { state: "merged" }, { merged_at: "2026-04-15T00:00:00Z" },
+    { sha: nextSha }, { sha: null }, { target_branch: "other" }, { iid: 18 },
+    { title: "Draft: " }, { title: "Draft: Draft: Protected" }, { title: "No marker", draft: true },
+  ])("rejects mismatches before writing %j", async fields => {
+    const { client, calls } = await mockGitLab(() => ({ mr: { ...opened, ...fields } }));
+    await expect(client.setMergeRequestDraft(17, false, sha)).rejects.toThrow("GitLab Draft");
+    expect(calls.map(c => c.method)).toEqual(["GET"]);
+  });
+
+  it.each(["on-write", "after-write", "lost-response"])(
+    "restores Draft on the new commit after a concurrent push (%s) and rejects the release",
+    async phase => {
+      let live = { ...opened };
+      const { client, calls } = await mockGitLab((method, value, index) => {
+        if (method === "PUT") live.title = value!;
+        if (index === (phase === "after-write" ? 3 : 2)) {
+          live = { ...live, sha: nextSha, title: "New title" };
+          if (phase === "lost-response") return { status: 503, mr: {} };
+        }
+        return { mr: live };
+      });
+      await expect(client.setMergeRequestDraft(17, false, sha)).rejects.toThrow("GitLab Draft");
+      expect(calls.filter(c => c.method === "PUT").map(c => c.body)).toEqual([
+        { title: "Replace dashboard" }, { title: "Draft: New title" },
+      ]);
+      expect(live).toMatchObject({ sha: nextSha, title: "Draft: New title" });
+    },
+  );
+});

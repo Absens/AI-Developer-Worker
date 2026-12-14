@@ -33,7 +33,11 @@
           @for (s of statuses; track s) { <option [value]="s">{{statusLabel(s)}}</option> }
         </select>
       </label>
-      @if (repository() || status() || state()) {
+      <button data-testid="quality-premerge-filter" [attr.aria-pressed]="premergeOnly()"
+        [class.primary]="premergeOnly()" (click)="filter('stage', premergeOnly() ? '' : 'premerge')">
+        <i class="pi pi-share-alt" aria-hidden="true"></i> Ждут решения до слияния
+      </button>
+      @if (repository() || status() || state() || premergeOnly()) {
         <a routerLink="/quality">Сбросить фильтры</a>
       }
     </div>
@@ -63,14 +67,14 @@
               <strong>{{task.title}}</strong>
               <small>{{directory.repoLabel(task.repository) || 'Без проекта'}} · {{task.id}}</small>
             </span>
-            <span>{{statusLabel(task.status)}}<small>{{date(task.updatedAt)}}</small></span>
+            <span>{{task.premergePending ? 'До слияния' : statusLabel(task.status)}}<small>{{date(task.updatedAt)}}</small></span>
             <div class="line">
               <span class="badge" [attr.data-tone]="task.state">{{stateLabels[task.state]}}</span>
               <i class="pi pi-angle-right" aria-hidden="true"></i>
             </div>
           </a>
         } @empty {
-          @if (repository() || state() || status()) {
+          @if (repository() || state() || status() || premergeOnly()) {
             <p>Задач с такими условиями нет. Измените проект, статус или результат проверки.</p>
           } @else {
             <p>Когда в очереди появятся задачи, здесь можно будет посмотреть их проверки.</p>
@@ -113,50 +117,112 @@
             @for (reason of task.reasons; track $index) { <li>{{reason}}</li> }
           </ul>
         }
-        @if (task.criteria.length) {
+        @if (premerge(); as mr) {
+          <div class="merge-target" data-testid="quality-premerge">
+            <h2>Проверка до слияния</h2>
+            <div class="tools">
+              <b>MR !{{mr.iid}} → {{mr.targetBranch}}</b>
+              <span>Коммит <code [title]="mr.commit">{{mr.commit.slice(0, 10)}}</code></span>
+            </div>
+            @if (mr.released) {
+              <p>Пометка Draft снята. Проверьте MR и выполните слияние в GitLab.</p>
+            } @else if (mr.approved) {
+              <p>Изменения одобрены. При синхронизации исполнитель снимет пометку Draft. Слияние выполняется отдельно в GitLab.</p>
+            } @else {
+              <p>Сверьте изменения с критериями задачи. Для снятия пометки Draft нужно решение человека.</p>
+            }
+          </div>
+          @if (canPreview() && mr.preview && version() && !error()) {
+            <app-quality-preview [taskId]="task.id" [version]="version()!" [preview]="mr.preview" (expired)="previewExpired.set(true)"
+              [deciding]="!!decision()" [hidden]="!!decision()" />
+          }
+          <div class="line">
+            <h2>Критерии приёмки · {{mr.criteria.length}}</h2>
+            @if (manual().length && eligible() && canDecide()) {
+              <small aria-live="polite">Проверено вручную {{confirmed().length}} из {{manual().length}}</small>
+            }
+          </div>
+          @for (criterion of mr.criteria; track criterion.id) {
+            <article data-testid="quality-criterion">
+              <div class="line">
+                <strong>{{criterion.text}}</strong>
+                <span class="badge" [attr.data-tone]="criterion.status === 'manual' ? 'pending' : criterion.status">
+                  {{criterion.status === 'manual' ? (mr.approved ? 'Проверено вручную' : 'Вручную') : checkLabels[criterion.status]}}
+                </span>
+              </div>
+              @if (criterion.check) { <p class="prose">{{criterion.check}}</p> }
+              @if (criterion.gate || criterion.evidence) {
+                <small class="evidence">@if (criterion.gate) { <b>{{criterion.gate}} · </b> }{{criterion.evidence}}</small>
+              }
+              @if (criterion.status === 'manual' && eligible() && canDecide()) {
+                <label class="confirm-check">
+                  <input #checkbox type="checkbox" data-testid="quality-criterion-check"
+                    [attr.aria-label]="'Подтверждаю выполнение · ' + criterion.text"
+                    [checked]="confirmed().includes(criterion.id)" [disabled]="sending() || !!error()"
+                    (change)="mark(criterion.id, checkbox.checked)" />
+                  Подтверждаю выполнение
+                </label>
+              }
+            </article>
+          } @empty { <p>Нет подтверждённых критериев для этой версии. Одобрение недоступно.</p> }
+        } @else if (task.criteria.length) {
           <details open>
             <summary>Критерии приёмки · {{task.criteria.length}}</summary>
             <ul>@for (criterion of task.criteria; track $index) { <li>{{criterion}}</li> }</ul>
           </details>
         }
-        @if (canDecide() && (task.canAccept || task.canRework)) {
+        @if (canDecide() && decisionsAvailable()) {
           @if (decision(); as action) {
             <div class="decision" (keydown.escape)="dismiss()">
-              <label for="quality-reason">{{action === 'accept' ? 'Итог проверки' : 'Что нужно исправить?'}}</label>
+              <label for="quality-reason">{{action === 'rework' ? 'Что нужно исправить?' : 'Итог проверки'}}</label>
               <textarea rows="3" maxlength="4000" required aria-describedby="decision-help" [disabled]="sending()" id="quality-reason" data-testid="quality-reason" [(ngModel)]="reason"></textarea>
               <p id="decision-help">
-                @if (action === 'accept') {
+                @if (action === 'approve') {
+                  Вы одобряете коммит {{premerge()?.commit?.slice(0, 10)}}. Исполнитель снимет пометку Draft при синхронизации. Слияние выполните отдельно в GitLab.
+                } @else if (action === 'accept') {
                   Подтверждение завершит задачу по ревизии {{task.revision}}. Состояние MR в GitLab не изменится.
                 } @else {
                   Задача вернётся в очередь с новой ревизией. Команда получит ваш комментарий.
                 }
               </p>
               @if (error()) { <p role="alert">{{error()}}</p> }
+              @else if (action === 'approve' && previewExpired()) {
+                <p role="alert">Срок просмотра истёк. Обновите отчёт и проверьте доступность сборки.</p>
+              }
               <div class="tools">
-                <button class="primary" data-testid="quality-confirm" [disabled]="sending() || !reason.trim() || !!error()" (click)="confirm()">
-                  {{action === 'accept' ? 'Подтвердить приёмку' : 'Подтвердить доработку'}}
+                <button class="primary" data-testid="quality-confirm" [disabled]="sending() || !reason.trim() || !!error() || !allowed(action)" (click)="confirm()">
+                  {{action === 'approve' ? 'Подтвердить одобрение' : action === 'accept' ? 'Подтвердить приёмку' : 'Подтвердить доработку'}}
                 </button>
                 <button [disabled]="sending()" (click)="dismiss()">Отмена</button>
               </div>
             </div>
           } @else {
-            <p>{{task.canAccept ? 'Приёмка завершит задачу. Доработка вернёт её в очередь с вашим комментарием.' : 'Приёмка заблокирована. Укажите, что команде нужно исправить.'}}</p>
+            @if (premerge()) {
+              @if (!eligible()) { <p>Одобрение заблокировано. Укажите, что нужно исправить.</p> }
+              @else if (missing()) { <p>Для одобрения подтвердите каждый критерий ручной проверки.</p> }
+            } @else {
+              <p>{{task.canAccept ? 'Приёмка завершит задачу. Доработка вернёт её в очередь с вашим комментарием.' : 'Приёмка заблокирована. Укажите, что команде нужно исправить.'}}</p>
+            }
             <div class="tools">
-              @if (task.canAccept) {
+              @if (eligible()) {
+                <button class="primary" id="quality-approve" data-testid="quality-approve" [disabled]="!!error() || !!missing()" (click)="choose('approve')">
+                  <i class="pi pi-check" aria-hidden="true"></i> Одобрить до слияния
+                </button>
+              } @else if (canAccept()) {
                 <button [class.primary]="task.state === 'ready'" id="quality-accept" data-testid="quality-accept" [disabled]="!!error()" (click)="choose('accept')">
                   <i class="pi pi-check" aria-hidden="true"></i> Принять результат
                 </button>
               }
-              @if (task.canRework) {
-                <button [class.primary]="!task.canAccept" id="quality-rework" data-testid="quality-rework" [disabled]="!!error()" (click)="choose('rework')">На доработку</button>
+              @if (canRework()) {
+                <button [class.primary]="!canAccept() && !eligible()" id="quality-rework" data-testid="quality-rework" [disabled]="!!error()" (click)="choose('rework')">На доработку</button>
               }
             </div>
           }
-        } @else if (task.canAccept || task.canRework) {
+        } @else if (decisionsAvailable()) {
           <p>Доступен только просмотр. Для приёмки и доработки нужны права на принятие результата.</p>
         } @else if (task.state === 'accepted') {
           <p>Результат принят. Задача завершена.</p>
-        } @else {
+        } @else if (!premerge()) {
           <p>Для приёмки нужна ревизия на этапе ручной проверки. Текущий этап указан в карточке задачи.</p>
         }
       </section>
