@@ -34,12 +34,14 @@ services:
       OBSERVABILITY_PORT: "9464"
       AI_WORKSPACE_DIR: ${AI_WORKSPACE_DIR:-}
       CODEX_HOME: /codex-home
+      WORKER_PREVIEW_ROOT: /worker-previews
       CODEX_SANDBOX: workspace-write
       CODEX_API_KEY: ${CODEX_API_KEY:-}
       WORKER_EXECUTION_ISOLATION: ${WORKER_EXECUTION_ISOLATION:-process}
       WORKER_COMMAND_TIMEOUT_SECONDS: ${WORKER_COMMAND_TIMEOUT_SECONDS:-300}
       WORKER_ID: managed-worker-1
     volumes:
+      - managed-previews:/worker-previews
       - ai-dialogues:/ai-dialogues
       - managed-workspaces:/workspace/repos
       - managed-codex:/codex-home
@@ -48,3 +50,4 @@ volumes:
   managed-postgres:
   managed-workspaces:
   managed-codex:
+  managed-previews:

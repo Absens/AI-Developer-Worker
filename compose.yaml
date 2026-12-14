@@ -32,6 +32,7 @@ services:
     environment:
       AI_WORKSPACE_DIR: ${AI_WORKSPACE_DIR:-}
       CODEX_HOME: /codex-home
+      WORKER_PREVIEW_ROOT: /worker-previews
       HOST_CODEX_HOME_MOUNT: /host-codex
       REPO_PATH: /workspace/project
       TASK_TRACKER_DATABASE_URL: postgres://tracker:tracker@postgres:5432/ai_developer_tasks
@@ -43,6 +44,7 @@ services:
     ports:
       - "9464:9464"
     volumes:
+      - worker-previews:/worker-previews
       - ai-dialogues:/ai-dialogues
       - "${HOST_CODEX_HOME:?Set HOST_CODEX_HOME in .env}:/host-codex:ro"
       - "${TARGET_REPO_PATH:?Set TARGET_REPO_PATH in .env}:/workspace/project"
@@ -53,3 +55,4 @@ volumes:
   ai-dialogues:
   codex-home:
   tracker-postgres:
+  worker-previews:
