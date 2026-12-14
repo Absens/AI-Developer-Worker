@@ -2238,3 +2238,89 @@ it("streams a project discussion, isolates history and queues the approved plan 
     expect(queued.activity.status).toBe("ready");
   } finally { await rm(dir, {recursive:true,force:true}); }
 });
+
+describe("AI Quality Center", () => {
+  async function setup(sha = "a".repeat(40)) {
+    let now = Date.now();
+    const tracker = new InMemoryTaskTrackerClient({ now: () => new Date(now++) });
+    const { id } = await tracker.createTask(baseTaskInput());
+    const { baseUrl } = await createServer(tracker, { agentToken: "agent-token" });
+    for (const status of ["claimed", "analyzing", "validating"] as const) await tracker.setStatus(id, status);
+    await tracker.recordValidation(id, { workerId:"worker", status:"passed", validation: {
+      testsPassed:true, lintPassed:true, changed:true, diagnostic:"raw-log",
+      gates:["lint","tests","build"].map(key => ({
+        id:key, label:key, command:key === "build" ? "" : "private-command",
+        diagnostic:"raw-log", stdout:"test data", status:key === "build" ? "skipped" : "passed",
+      })),
+    }});
+    const validationId = (await tracker.getTask(id)).qualityGateRuns[0]!.id;
+    const evidence = { revision:1, validationId, commit:"a".repeat(40) };
+    const checks = Object.fromEntries(["logic","product","security","architecture","qa","ui"].map(area =>
+      [area, {status:"passed",reason:"Подтверждено"}]));
+    await tracker.appendEvent(id, {kind:"independent_review", source:"worker_agent",
+      payload:{...evidence, summary:"Проверено", verdict:"approve", checks, warnings:[], blockers:[]}});
+    await tracker.appendEvent(id, {kind:"quality_published", source:"worker_agent", payload:{...evidence, reviewed:true}});
+    await tracker.setStatus(id, "review");
+    await tracker.setStatus(id, "human_testing");
+    await tracker.appendEvent(id, {kind:"human_testing_started", source:"gitlab_sync",payload:{sourceSha:sha}});
+    const url = "/api/quality/" + id;
+    const expectedUpdatedAt = (await tracker.getTask(id)).updatedAt;
+    const data = { expectedUpdatedAt, expectedRevisionNumber:1, reason:"Проверено" };
+    const send = (action: string, body: object = data, headers: Record<string,string> = developerHeaders) =>
+      requestJson(baseUrl, url + "/" + action, { method:"POST", headers, body:JSON.stringify(body) });
+    return { tracker, id, url, baseUrl, data, send };
+  }
+
+  it("uses the same evidence in the queue and detail view and accepts a current report only once", async () => {
+    const { baseUrl, url, id, data, send } = await setup();
+    const get = (path: string) => requestJson(baseUrl,path,{headers:viewerHeaders});
+    expect((await get("/api/quality?repository=other")).body.tasks).toEqual([]);
+    expect((await get("/api/quality?repository=developer")).body.tasks).toMatchObject([{id, state:"ready"}]);
+    const report = (await get(url)).body;
+    expect(report).toMatchObject({state:"ready",risk:"low",canAccept:true,canRework:true});
+    expect(report.reviews[0].checks).toHaveLength(6);
+    expect(report.attempts[0].gates[2].status).toBe("skipped");
+    expect(JSON.stringify(report)).not.toMatch(/raw-log|private-command|test data/);
+    expect((await send("accept", data, viewerHeaders)).status).toBe(403);
+    expect((await send("accept", data, {...developerHeaders,authorization:"Bearer agent-token"})).status).toBe(403);
+    expect((await send("rework", data, {...developerHeaders,origin:"https://other.invalid"})).status).toBe(403);
+    expect((await send("accept", {...data,expectedUpdatedAt:"old"})).status).toBe(409);
+    expect((await send("accept", {...data,reason:" "})).status).toBe(400);
+    expect((await send("accept")).status).toBe(200);
+    expect((await get(url)).body.state).toBe("accepted");
+    expect((await send("rework")).status).toBe(409);
+  });
+
+  it("blocks acceptance of another GitLab SHA through both routes and returns feedback to the queue", async () => {
+    const { baseUrl, url, id, data, send, tracker } = await setup("b".repeat(40));
+    const get = async () => (await requestJson(baseUrl,url,{headers:viewerHeaders})).body;
+    expect(await get()).toMatchObject({state:"blocked",canAccept:false,canRework:true,reviews:[{current:false}]});
+    expect((await send("accept")).status).toBe(409);
+    expect((await requestJson(baseUrl,"/api/tasks/"+id+"/commands/accept-result",{
+      headers:developerHeaders, method:"POST", body:JSON.stringify({...data,expectedStatus:"human_testing"}),
+    })).status).toBe(409);
+    expect((await send("rework", {...data,reason:"Проверьте фильтр"})).status).toBe(200);
+    expect((await tracker.getTask(id)).comments.at(-1)?.body).toBe("Проверьте фильтр");
+    expect(await get()).toMatchObject({status:"ready",state:"pending",revision:2,attempts:[{current:false}]});
+    expect((await send("rework")).status).toBe(409);
+  });
+});
+
+it("reports unknown usage and a failed gate without exposing raw output or trusting fake events", async () => {
+  const tracker = new InMemoryTaskTrackerClient();
+  const { baseUrl } = await createServer(tracker);
+  const { id } = await tracker.createTask(baseTaskInput());
+  await tracker.recordValidation(id, { workerId:"worker", status:"failed", validation:{
+    changed:true, testsPassed:false, lintPassed:true, diagnostic:"private-stdout",
+    gates:[{id:"tests",label:"Tests",command:"run-tests",stdout:"private-stdout",
+      status:"failed",diagnostic:"TOKEN=sample-secret"}],
+  }});
+  await tracker.appendEvent(id, {kind:"independent_review",source:"human",payload:{verdict:"approve"}});
+  for (const usage of [{input:10,cachedInput:2,output:4},undefined]) {
+    await tracker.appendEvent(id, {kind:"agent_usage",source:"worker_agent",payload:{model:"model",usage}});
+  }
+  const { body } = await requestJson(baseUrl, "/api/quality/"+id, {headers:viewerHeaders});
+  expect(body).toMatchObject({state:"blocked",risk:"high",canAccept:false,reviews:[],
+    usage:[{model:"model",input:10,cached:2,output:4,unknown:1}]});
+  expect(JSON.stringify(body)).not.toMatch(/sample-secret|private-stdout/);
+});

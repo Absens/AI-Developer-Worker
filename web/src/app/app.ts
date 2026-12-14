@@ -76,6 +76,7 @@ export class App {
       testId: 'nav-create',
       capability: 'canCreateTask',
     },
+    { label: 'AI Quality Center', icon: 'pi pi-shield', route: '/quality', testId: 'nav-quality', capability: 'canReadTasks' },
     { label: 'AI Workspace', icon: 'pi pi-comments', route: '/workspace', testId: 'nav-workspace', capability: 'canUseWorkspace' },
     {
       label: 'Предложения',

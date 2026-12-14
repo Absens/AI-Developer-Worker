@@ -1,3 +1,4 @@
+import { qualityReport, qualitySummary } from "../domain/qualityCenter.js";
 import { WorkspaceError } from "../domain/aiWorkspace.js";
 import { createHash } from "node:crypto";
 import { sanitizeRepositoryKey } from "../utils/repositoryKey.js";
@@ -403,6 +404,7 @@ export class TaskTrackerHumanApi {
       path === `${apiPath}/tasks` ||
       path === `${apiPath}/tasks:bulk-create` ||
       path === `${apiPath}/proposals` ||
+      path === `${apiPath}/quality` || path.startsWith(`${apiPath}/quality/`) ||
       path === `${apiPath}/workspace` || path === `${apiPath}/command-center` || path.startsWith(`${apiPath}/command-center/`) ||
       path === `${apiPath}/operations` ||
       path === `${apiPath}/project-goals` ||
@@ -491,6 +493,55 @@ export class TaskTrackerHumanApi {
           role: auth.role,
           generatedAt: new Date().toISOString(),
         });
+        return;
+      }
+
+      if (route === "/quality" && request.method === "GET") {
+        this.requireAuth(request, "viewer");
+        const repository = optionalString(url.searchParams.get("repository"));
+        const tasks = await (tracker.qualityTasks?.(repository) ??
+          tracker.listTasks({ repositoryName: repository, limit: 101 }));
+        json(response, 200, { tasks: tasks.slice(0, 100).map(qualitySummary), limited: tasks.length > 100 });
+        return;
+      }
+
+      const quality = /^\/quality\/([^/]+)(?:\/(accept|rework))?$/.exec(route);
+      if (quality) {
+        const action = quality[2];
+        const auth = this.requireAuth(request, action ? "developer" : "viewer");
+        if (action && auth.service === "agent") throw new HttpApiError(403, "Требуется решение человека.");
+        let taskId: string;
+        try { taskId = decodeURIComponent(quality[1]!); }
+        catch { throw new HttpApiError(400, "Некорректный идентификатор задачи."); }
+        if (request.method !== (action ? "POST" : "GET")) throw new HttpApiError(405, "Метод не поддерживается.");
+        if (!action) {
+          json(response, 200, qualityReport(await tracker.getTask(taskId)));
+          return;
+        }
+
+        const origin = headerValue(request, "origin");
+        if (headerValue(request, "content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json" ||
+            headerValue(request, "sec-fetch-site") === "cross-site" ||
+            (origin && (!URL.canParse(origin) || new URL(origin).host !== headerValue(request, "host")))) {
+          throw new HttpApiError(403, "Требуется JSON с того же сайта.");
+        }
+        const body = requireObject(await this.readJson(request), "body");
+        const reason = requiredString(body.reason, "reason");
+        const expectedRevisionNumber = body.expectedRevisionNumber;
+        const expectedUpdatedAt = requiredString(body.expectedUpdatedAt, "expectedUpdatedAt");
+        if (reason.length > 4000 || typeof expectedRevisionNumber !== "number" ||
+            !Number.isSafeInteger(expectedRevisionNumber) || expectedRevisionNumber < 1) {
+          throw new HttpApiError(400, "Проверьте номер ревизии и комментарий до 4000 символов.");
+        }
+        if (action === "accept") {
+          await this.applyCommand(tracker, taskId, "accept-result", auth, {
+            reason, expectedRevisionNumber, expectedUpdatedAt, expectedStatus: "human_testing",
+          });
+        } else {
+          if (!tracker.requestRework) throw new HttpApiError(503, "Возврат на доработку недоступен.");
+          await tracker.requestRework(taskId, { actor: auth.actor, reason, expectedRevisionNumber, expectedUpdatedAt });
+        }
+        json(response, 200, { taskId });
         return;
       }
 
@@ -1167,7 +1218,7 @@ export class TaskTrackerHumanApi {
         canReadRepositoryDirectory: canRole("viewer"),
         canCreateTask: canRole("developer"),
         canUpdateTask: canRole("developer"),
-        canAcceptTask: canRole("developer"),
+        canAcceptTask: canRole("developer") && auth.service !== "agent",
         canAnswer: canRole("developer"),
         canResume: canRole("developer"),
         canCancel: canRole("developer"),
@@ -1721,6 +1772,7 @@ export class TaskTrackerHumanApi {
       return;
     }
     if (command === "accept-result") {
+      if (auth.service === "agent") throw new HttpApiError(403, "Требуется решение человека.");
       const reason = optionalString(body.reason);
       if (body.expectedStatus !== "human_testing" || !reason) {
         throw new HttpApiError(400, "Укажите итог проверки задачи, которая ожидает приёмки.");
@@ -1730,7 +1782,12 @@ export class TaskTrackerHumanApi {
         !Number.isSafeInteger(expectedRevisionNumber) || expectedRevisionNumber < 1) {
         throw new HttpApiError(400, "Укажите номер проверенной ревизии задачи.");
       }
+      const current = await tracker.getTask(taskId);
+      if (!qualityReport(current).canAccept) {
+        throw new HttpApiError(409, "Проверьте статус задачи и блокирующие замечания в AI Quality Center.");
+      }
       await tracker.setStatus(taskId, "done", reason, {
+        expectedUpdatedAt: optionalString(body.expectedUpdatedAt) ?? current.updatedAt,
         expectedStatus: "human_testing",
         expectedRevisionNumber,
         actor: auth.actor,

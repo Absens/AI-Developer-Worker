@@ -162,6 +162,10 @@ const arrayText = (value: unknown): string | undefined =>
               </div>
 
               <div class="action-bar" aria-label="Действия с задачей">
+                <a pButton severity="secondary" size="small" data-testid="task-quality"
+                  [routerLink]="['/quality', response.task.id]">
+                  <i class="pi pi-shield" aria-hidden="true"></i> Отчёт о качестве
+                </a>
                 @if (canEditDraft(response.task)) {
                   <button pButton type="button" data-testid="edit-task-draft" icon="pi pi-pencil"
                     label="Редактировать черновик" severity="secondary" size="small" [disabled]="submitting()"
