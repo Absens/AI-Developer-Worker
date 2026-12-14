@@ -7,7 +7,7 @@ import { ManagedAgentsController } from "./managedAgents.js";
 import type { ActiveProject } from "./domain/settings/types.js";
 import { createProjectManagerStoreController, createTelegramAssistantController, type ApplicationRuntime } from "./app.js";
 import { InternalWorkerOrchestrator, type InternalExecutionContext } from "./domain/internalWorkerOrchestrator.js";
-import { isExecutionInProgress } from "./domain/taskTracker/recovery.js";
+import { EXECUTION_TASK_STATUSES, isExecutionInProgress } from "./domain/taskTracker/recovery.js";
 import { loadManagedBootstrap } from "./domain/settings/bootstrap.js";
 import { ManagedSettingsService } from "./domain/settings/service.js";
 import { ManagedRuntime, type ManagedExecutionSnapshot } from "./domain/settings/runtime.js";
@@ -17,14 +17,15 @@ import { PostgresTaskTrackerClient } from "./integrations/internalTracker/postgr
 import { runInternalTrackerMigrations } from "./integrations/internalTracker/migrations.js";
 import { PostgresSettingsStore } from "./integrations/settings/postgresStore.js";
 import { ManagedGitLabGateway } from "./integrations/settings/gitlab.js";
-import { ManagedWorkspace } from "./integrations/settings/workspace.js";
-import { getCodexShellEnv } from "./integrations/codex/auth.js";
+import { assertManagedCheckout, ManagedWorkspace } from "./integrations/settings/workspace.js";
+import { createDiagnosticsRuntime } from "./integrations/settings/diagnosticsRuntime.js";
+import { prepareManagedTaskWorkspace } from "./integrations/settings/taskWorkspace.js";
+import { assertExecutionIsolation, loadExecutionIsolation } from "./utils/executorIsolation.js";
 import { CliCodexRunner } from "./integrations/codex/runner.js";
 import { RepositoryGitService } from "./integrations/git/service.js";
 import { GitLabApiClient } from "./integrations/gitlab/client.js";
 import { createObservabilityService } from "./observability/service.js";
 import type { AppConfig, GlobalWorkerConfig, RepositoryProfile } from "./models/types.js";
-import { checkManagedExecutor } from "./domain/settings/executorReadiness.js";
 import { Logger } from "./utils/logger.js";
 
 const managedProfile = (id: string, active: ActiveProject, repoPath: string): RepositoryProfile => {
@@ -85,6 +86,7 @@ export const buildManagedApplication = async (env: NodeJS.ProcessEnv = process.e
 }> => {
   const bootstrap = loadManagedBootstrap(env);
   const { fleet } = bootstrap;
+  const policy = loadExecutionIsolation(env);
   const logger = new Logger();
   const pool = new Pool({ connectionString: bootstrap.databaseUrl, max: 10, connectionTimeoutMillis: 5_000 });
   try { await runInternalTrackerMigrations(pool); }
@@ -92,7 +94,14 @@ export const buildManagedApplication = async (env: NodeJS.ProcessEnv = process.e
   const store = new PostgresSettingsStore(pool);
   const tracker = new PostgresTaskTrackerClient(pool, { autonomyPolicy: fleet.autonomy });
   const workspace = new ManagedWorkspace(bootstrap.workspaceRoot);
-  const settings = new ManagedSettingsService(store, new TokenCipher(bootstrap.encryptionKey), new ManagedGitLabGateway(bootstrap.allowedOrigins), workspace, bootstrap.allowedOrigins, fleet.memory?.enabled);
+  const hasUnfinishedTasks = async (id: string): Promise<boolean> => {
+    const tasks = await tracker.listTasks({ repositoryName: id, statuses: [...EXECUTION_TASK_STATUSES], limit: 1 });
+    const leases = await tracker.listActiveLeases();
+    return tasks.some(task => isExecutionInProgress(task.status)) || leases.some(lease => lease.repositoryName === id);
+  };
+  const diagnostics = createDiagnosticsRuntime(fleet.codex, hasUnfinishedTasks, env);
+  const settings = new ManagedSettingsService(store, new TokenCipher(bootstrap.encryptionKey),
+    new ManagedGitLabGateway(bootstrap.allowedOrigins), workspace, bootstrap.allowedOrigins, fleet.memory?.enabled, diagnostics);
   const profiles: RepositoryProfile[] = [];
   const observability = createObservabilityService(fleet.observability, logger, profiles, tracker, undefined, undefined, settings,
     () => agents.fleet.memory?.enabled ? new FileMemoryStore(agents.fleet.memory, logger) : undefined,
@@ -105,33 +114,37 @@ export const buildManagedApplication = async (env: NodeJS.ProcessEnv = process.e
     telegram: config => createTelegramAssistantController(config, tracker, logger, settings.projectManager, observability, config.telegramAssistant?.adminUserIds),
     warn: () => logger.warn("Managed agents refresh failed. Retrying shortly."),
   });
-  const context = (fleet: GlobalWorkerConfig, snapshot: ManagedExecutionSnapshot): InternalExecutionContext => {
-    const { profile, config } = buildManagedProjectRuntimeConfig(fleet, workspace.pathFor(snapshot.project.id), snapshot);
+  const context = (fleet: GlobalWorkerConfig, snapshot: ManagedExecutionSnapshot,
+    path = workspace.pathFor(snapshot.project.id)): InternalExecutionContext => {
+    const { profile, config } = buildManagedProjectRuntimeConfig(fleet, path, snapshot);
     return { profile, config, git: new RepositoryGitService(config, logger), gitlab: new GitLabApiClient(config, logger), codex: new CliCodexRunner(config, logger) };
   };
   const checkExecutor = async (path: string): Promise<void> => {
-    const base = await store.read();
-    const project = base.projects.find(p => workspace.pathFor(p.id) === path);
-    if (!project) throw new Error("Unknown project workspace.");
-    const profile: RepositoryProfile = { name: project.id, repoPath: path, gitlabProjectId: project.desired.gitlabProjectId,
-      gitRemoteName: "origin", baseBranch: project.desired.baseBranch, queues: ["MANAGED"], tags: ["ai_dev"], testCommand: project.desired.testCommand, lintCommand: project.desired.lintCommand };
-    const config = buildRepositoryRuntimeConfig(fleet, profile);
-    await checkManagedExecutor({ command: config.codexCliCommand, args: config.codexCliArgs, cwd: path, env: getCodexShellEnv(config) });
+    await assertManagedCheckout(path);
+    await assertExecutionIsolation(policy);
+    await diagnostics.checkCodex(path);
   };
   const orchestrator = new ManagedRuntime(settings, fleet.workerId, async snapshot => {
     const fleet = agents.fleet;
     const ctx = context(fleet, snapshot);
     const execution = new InternalWorkerOrchestrator(fleet, [ctx], tracker, logger, undefined, observability, [],
-      async (_context, task) => context(fleet, await pinManagedTaskConfiguration(tracker, task, snapshot, fleet.workerId)));
+      async (_context, task) => {
+        const pinned = await pinManagedTaskConfiguration(tracker, task, snapshot, fleet.workerId, policy.mode);
+        const path = policy.mode === "bubblewrap"
+          ? await prepareManagedTaskWorkspace(bootstrap.workspaceRoot, pinned, task.id)
+          : workspace.pathFor(pinned.project.id);
+        return context(fleet, pinned, path);
+      });
     await execution.runOnce();
-  }, checkExecutor, async id => {
-    const tasks = await tracker.listTasks({ repositoryName: id, statuses: ["analyzing", "decomposing", "implementing", "validating", "fixing_review"], limit: 1 });
-    const leases = await tracker.listActiveLeases();
-    return tasks.some(task => isExecutionInProgress(task.status)) || leases.some(lease => lease.repositoryName === id);
-  });
+  }, checkExecutor, hasUnfinishedTasks);
   return {
     config: fleet, logger, observability, orchestrator,
-    preflight: { run: async () => [{ name: "managed_registry", status: "pass", details: `${(await store.read()).projects.length} managed projects; unconfigured projects do not block the control interface.` }] },
+    preflight: { run: async () => [
+      { name: "managed_registry", status: "pass", details: `${(await store.read()).projects.length} managed projects; unconfigured projects do not block the control interface.` },
+      ...(policy.mode === "bubblewrap" ? [await diagnostics.checkIsolation(bootstrap.workspaceRoot)
+        ? { name: "execution_isolation", status: "pass" as const, details: "Bubblewrap is available." }
+        : { name: "execution_isolation", status: "fail" as const, details: "Check Linux user namespaces, bwrap and prlimit." }] : []),
+    ] },
     cleanup: { start() {}, runOnce: async () => undefined, stop: () => pool.end() },
     telegramAssistant: agents,
     assertRepositoryReady: async () => { await store.read(); },

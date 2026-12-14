@@ -76,7 +76,11 @@ export interface GitLabRepository {
   name: string;
   cloneUrl: string;
   defaultBranch: string;
+  branchSha?: string;
+  mrAccess?: "likely" | "denied" | "unknown";
 }
+/** Repository metadata was readable, but the selected branch was unavailable. */
+export class BranchUnavailableError extends Error {}
 export interface SettingsGateway {
   checkConnection(origin: string, token: string): Promise<void>;
   repositories(origin: string, token: string, page?: number): Promise<{ repositories: GitLabRepository[]; nextPage: number | null }>;
@@ -85,6 +89,39 @@ export interface SettingsGateway {
 export interface SettingsWorkspace {
   pathFor(id: string): string;
   prepare(id: string, remote: GitLabRepository, connection: { origin: string; token: string }): Promise<void>;
+  inspect?(id: string, cloneUrl: string, branch: string, branchSha?: string): Promise<WorkspaceInspection>;
+}
+export interface WorkspaceInspection {
+  checkout: "ready" | "missing" | "no_branch" | "mismatch" | "stale";
+  dependencies: "present" | "missing" | "unknown" | "not_required";
+}
+export type DiagnosticCommand = "typecheck" | "lint" | "tests" | "build";
+export type DiagnosticMode = "inspect" | "validate";
+export interface DiagnosticsRuntime {
+  hasUnfinishedTasks(projectId: string): Promise<boolean>;
+  checkCodex(path: string): Promise<void | "key-present">;
+  checkIsolation(path: string): Promise<boolean>;
+  validate(path: string, definition: ProjectDefinition): Promise<Partial<Record<DiagnosticCommand, {
+    status: "pass" | "fail" | "skipped";
+    durationMs?: number;
+  }>>>;
+}
+export interface DiagnosticCheck {
+  id: string;
+  label: string;
+  status: "pass" | "warn" | "fail" | "skipped";
+  detail: string;
+  hint?: string;
+  durationMs?: number;
+}
+export interface ProjectDiagnostics {
+  projectId: string;
+  projectRevision: number;
+  checkedAt: string;
+  mode: DiagnosticMode;
+  status: "pass" | "warn" | "fail";
+  canValidate: boolean;
+  checks: DiagnosticCheck[];
 }
 export class SettingsError extends Error {
   constructor(readonly status: number, message: string) {

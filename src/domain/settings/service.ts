@@ -2,6 +2,8 @@ import { agentDefaults, updateAgents, type ManagedAgents } from "./agents.js";
 import type { ProjectManagerApiDependencies } from "../../observability/taskTrackerHumanApi.js";
 import { randomUUID } from "node:crypto";
 import { TokenCipher } from "./tokenCipher.js";
+import { diagnoseProject } from "./diagnostics.js";
+import type { DiagnosticsRuntime, ProjectDiagnostics } from "./types.js";
 import { object, revision, string, validateDefinition, validateOrigin } from "./validation.js";
 import { SettingsError, type ManagedProject, type ProjectDefinition, type SettingsDocument, type SettingsGateway, type SettingsStore, type SettingsWorkspace } from "./types.js";
 
@@ -45,7 +47,12 @@ const repositoryLocation = (
   return { repositoryPath, gitlabHost: url.host };
 };
 
+// A diagnostic holds a PostgreSQL session lock and needs other connections for reads.
+const MAX_ACTIVE_DIAGNOSTICS = 3;
+
 export class ManagedSettingsService {
+  private activeDiagnostics = 0;
+
   constructor(
     readonly store: SettingsStore,
     private readonly cipher: TokenCipher,
@@ -53,6 +60,7 @@ export class ManagedSettingsService {
     readonly workspace: SettingsWorkspace,
     private readonly allowedOrigins: string[],
     private readonly initialMemoryEnabled = false,
+    private readonly diagnosticsRuntime?: DiagnosticsRuntime,
   ) {}
 
   projectManager?: ProjectManagerApiDependencies;
@@ -167,6 +175,46 @@ export class ManagedSettingsService {
       const project = this.project(data, id);
       project.enabled = enabled; project.status = enabled ? "pending" : "paused"; delete project.lastError;
     });
+  }
+
+  async diagnostics(id: string, mode: unknown, expected: number): Promise<ProjectDiagnostics> {
+    revision(expected);
+    if (mode !== "inspect" && mode !== "validate") throw new SettingsError(400, "Выберите режим диагностики.");
+    if (this.activeDiagnostics >= MAX_ACTIVE_DIAGNOSTICS) {
+      throw new SettingsError(409, "Уже идут три проверки проектов. Дождитесь завершения одной из них и повторите запрос.");
+    }
+
+    // The worker shares this lock. Settings editors can still advance the registry revision.
+    const readCurrent = async () => {
+      const data = await this.store.read();
+      if (data.revision !== expected) throw new SettingsError(409, "Настройки изменились. Обновите страницу и повторите диагностику.");
+      return data;
+    };
+    const run = async (): Promise<ProjectDiagnostics> => {
+      const data = await readCurrent();
+      const project = this.project(data, id);
+      const report = await diagnoseProject({
+        project, mode, gateway: this.gateway, workspace: this.workspace, runtime: this.diagnosticsRuntime,
+        credentials: () => {
+          const connection = this.connection(data, project.desired.connectionId);
+          const origin = validateOrigin(connection.origin, this.allowedOrigins);
+          return { origin, token: this.cipher.open(connection.encryptedToken, connection.id) };
+        },
+        beforeValidation: async () => { await readCurrent(); },
+      });
+      await readCurrent();
+      return report;
+    };
+    this.activeDiagnostics++;
+    try {
+      const locked = await this.store.withProjectLock(id, run);
+      if (!locked.acquired || !locked.result) {
+        throw new SettingsError(409, "Проект занят исполнителем или проверкой. Повторите диагностику позже.");
+      }
+      return locked.result;
+    } finally {
+      this.activeDiagnostics--;
+    }
   }
 
   /** Invoked at a worker boundary, never concurrently with execution of this checkout. */

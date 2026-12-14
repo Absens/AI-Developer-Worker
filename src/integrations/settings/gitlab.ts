@@ -1,4 +1,4 @@
-import type { GitLabRepository, SettingsGateway } from "../../domain/settings/types.js";
+import { BranchUnavailableError, type GitLabRepository, type SettingsGateway } from "../../domain/settings/types.js";
 import { object, string, validateOrigin } from "../../domain/settings/validation.js";
 
 export const safeCloneUrl = (input: unknown, origin: string): string => {
@@ -8,6 +8,19 @@ export const safeCloneUrl = (input: unknown, origin: string): string => {
   }
   return url.toString();
 };
+
+// Project membership is a hint only. A read request cannot prove token scope or push policy.
+function mergeRequestAccess(project: Record<string, unknown>): GitLabRepository["mrAccess"] {
+  if (project.merge_requests_enabled === false || project.merge_requests_access_level === "disabled") return "denied";
+  const permissions = project.permissions;
+  if (!permissions || typeof permissions !== "object") return "unknown";
+  const { project_access, group_access } = object(permissions);
+  const levels = [project_access, group_access]
+    .map(access => access && typeof access === "object" ? object(access).access_level : undefined)
+    .filter((level): level is number => typeof level === "number" && Number.isInteger(level));
+  if (!levels.length) return "unknown";
+  return Math.max(...levels) >= 30 ? "likely" : "denied";
+}
 
 export class ManagedGitLabGateway implements SettingsGateway {
   constructor(private readonly allowedOrigins: string[], private readonly fetcher: typeof fetch = fetch) {}
@@ -51,7 +64,14 @@ export class ManagedGitLabGateway implements SettingsGateway {
     const { data } = await this.get(origin, token, `projects/${id}`);
     const project = this.repository(data, origin);
     if (project.id !== id || object(data).archived === true) throw new Error("Project is not available.");
-    await this.get(origin, token, `projects/${id}/repository/branches/${encodeURIComponent(branch)}`);
-    return project;
+    let ref;
+    try {
+      ref = await this.get(origin, token, `projects/${id}/repository/branches/${encodeURIComponent(branch)}`);
+    } catch { throw new BranchUnavailableError(); }
+    const sha = (ref.data as { commit?: { id?: unknown } } | null)?.commit?.id;
+    return {
+      ...project, mrAccess: mergeRequestAccess(object(data)),
+      ...(typeof sha === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha) ? { branchSha: sha } : {}),
+    };
   }
 }

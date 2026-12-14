@@ -1,3 +1,4 @@
+import type { ExecutionIsolation } from "../../models/types.js";
 import type { TaskRecord, TaskTrackerClient } from "../taskTracker/types.js";
 import type { ManagedExecutionSnapshot } from "./runtime.js";
 import { object, validateDefinition } from "./validation.js";
@@ -5,11 +6,15 @@ import { object, validateDefinition } from "./validation.js";
 /** Pins non-secret configuration for the task, including resume/review after process restarts. */
 export const pinManagedTaskConfiguration = async (
   tracker: TaskTrackerClient, task: TaskRecord, snapshot: ManagedExecutionSnapshot, workerId: string,
+  mode: ExecutionIsolation["mode"] = "process",
 ): Promise<ManagedExecutionSnapshot> => {
   const previous = task.events.find(event => event.kind === "managed_configuration_pinned" && event.source === "worker_agent");
   if (previous) {
     const payload = previous.payload;
     if (!payload || typeof payload.revision !== "number") throw new Error("Invalid stored managed task configuration.");
+    if ((payload.executionIsolation ?? "process") !== mode) {
+      throw new Error("Режим изоляции изменился. Для продолжения задачи нужен исходный режим и её рабочая копия.");
+    }
     let stored = object(payload.definition);
     // Older events may contain the redaction marker. Never guess a budget from
     // a newer project revision or silently resume without the original limit.
@@ -29,7 +34,7 @@ export const pinManagedTaskConfiguration = async (
   await tracker.appendEvent(task.id, {
     kind: "managed_configuration_pinned", source: "worker_agent", actor: { owner: "worker_agent", id: workerId },
     message: `Managed project configuration v${snapshot.active.revision} pinned for this task.`,
-    payload: { revision: snapshot.active.revision, definition: snapshot.active.definition },
+    payload: { revision: snapshot.active.revision, executionIsolation: mode, definition: snapshot.active.definition },
   });
   return snapshot;
 };
