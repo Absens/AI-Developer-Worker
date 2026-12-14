@@ -1,3 +1,15 @@
+export interface AgentProfileDto {
+  id: string;
+  name: string;
+  role: 'frontend' | 'backend' | 'qa' | 'general' | 'planner' | 'reviewer';
+  enabled: boolean;
+  specialty: string;
+  instructions: string;
+  model?: string;
+  budget?: number;
+  writePaths: string[];
+}
+
 export interface ProjectDefinitionDto {
   name: string; connectionId: string; gitlabProjectId: string; baseBranch: string;
   testCommand: string; lintCommand: string; buildCommand?: string; typeCheckCommand?: string;
@@ -6,6 +18,7 @@ export interface ProjectDefinitionDto {
   economyModel?: string;
   tokenBudget?: number;
   teamModeEnabled?: boolean;
+  agentProfiles?: AgentProfileDto[];
   qaScenariosEnabled?: boolean;
   visualRegressionCommand?: string;
   coverageReportFile?: string; minCoveragePercent?: number;

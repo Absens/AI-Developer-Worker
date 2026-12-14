@@ -179,6 +179,7 @@ Copy-Item .env.example .env
 | `COVERAGE_REPORT_FILE` | Нет | Не задано | Необязательный path к coverage summary относительно `REPO_PATH`, например `coverage/coverage-summary.json`. Предпочтительнее, чем parsing stdout. |
 | `VISUAL_QA_DIR` | Нет | Выключено | Каталог с index.html относительно репозитория для [Visual QA](VALIDATION_POLICY.md#visual-qa). |
 | `QA_SCENARIOS_ENABLED` | Нет | `false` | [Сценарии QA](VALIDATION_POLICY.md#пользовательские-сценарии-qa) после Visual QA. Требуется `VISUAL_QA_DIR`. |
+| `TEAM_AGENT_PROFILES_JSON` | Нет | `[]` | JSON-массив [профилей команды](VALIDATION_POLICY.md#профили-команды) для одиночного запуска. Применяется при `TEAM_MODE_ENABLED=true`. В Fleet используйте `repositories[].agentProfiles`, в Managed — конструктор в консоли. |
 | `TEAM_MODE_ENABLED` | Нет | `false` | [Командный режим](VALIDATION_POLICY.md#командный-режим) с независимым ревью. В Fleet задаётся через `teamModeEnabled` в профиле репозитория. |
 | `VISUAL_QA_PATH` | Нет | `/` | Локальный путь страницы, например `/catalog`. |
 | `VISUAL_QA_CHROMIUM_PATH` | Нет | Браузер Playwright | Путь к исполняемому файлу Chromium на машине воркера. |

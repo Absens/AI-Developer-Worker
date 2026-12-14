@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { SessionService } from './session.service';
-import { AgentOptionsDto, ProjectCatalogEntry, ProjectDefinitionDto, RepositoryOptionDto, SettingsViewDto } from '../models/settings.dto';
+import { AgentOptionsDto, AgentProfileDto, ProjectCatalogEntry, ProjectDefinitionDto, RepositoryOptionDto, SettingsViewDto } from '../models/settings.dto';
 
 @Injectable({ providedIn: 'root' })
 export class SettingsApiService {
@@ -25,6 +25,11 @@ export class SettingsApiService {
     const body = { definition, expectedRevision };
     return id ? this.http.put<SettingsViewDto>(this.url(`/projects/${encodeURIComponent(id)}`), body)
       : this.http.post<SettingsViewDto>(this.url('/projects'), body);
+  }
+  saveTeam(id: string, teamModeEnabled: boolean, agentProfiles: AgentProfileDto[], expectedRevision: number) {
+    return this.http.put<SettingsViewDto>(this.url(`/projects/${encodeURIComponent(id)}/team`), {
+      expectedRevision, teamModeEnabled, agentProfiles,
+    });
   }
   enable(id: string, enabled: boolean, expectedRevision: number) {
     return this.http.post<SettingsViewDto>(this.url(`/projects/${encodeURIComponent(id)}/state`), { enabled, expectedRevision });

@@ -1,3 +1,4 @@
+import type { AgentProfile } from "../agentProfiles.js";
 /** Persistent records. Only the service's explicit DTO projection may leave the server. */
 export interface ManagedConnection {
   id: string;
@@ -25,6 +26,7 @@ export interface ProjectDefinition {
   economyModel?: string;
   tokenBudget?: number;
   teamModeEnabled?: boolean;
+  agentProfiles?: AgentProfile[];
   qaScenariosEnabled?: boolean;
   visualRegressionCommand?: string;
   model?: string;

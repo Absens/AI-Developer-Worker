@@ -25,6 +25,8 @@ export const handleManagedSettingsRequest = async (
     await service.saveProject(undefined, body.definition, expected, actor); status = 201;
   } else if (method === "PUT" && /^\/settings\/projects\/[^/]+$/.test(route)) {
     await service.saveProject(route.split("/")[3]!, body.definition, expected, actor);
+  } else if (method === "PUT" && /^\/settings\/projects\/[^/]+\/team$/.test(route)) {
+    await service.saveTeam(route.split("/")[3]!, body, expected, actor);
   } else if (method === "POST" && /^\/settings\/projects\/[^/]+\/state$/.test(route)) {
     if (typeof body.enabled !== "boolean") throw new SettingsError(400, "Нужно явно указать enabled.");
     await service.setEnabled(route.split("/")[3]!, body.enabled, expected, actor);

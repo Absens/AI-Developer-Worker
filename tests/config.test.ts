@@ -1499,6 +1499,38 @@ describe("config", () => {
     });
   });
 
+  it("validates TEAM_AGENT_PROFILES_JSON without leaking the raw prompt on errors", () => {
+    const env = baseFleetEnv();
+    const profile = { id: "ui", name: "UI", role: "frontend", enabled: true, specialty: "CSS",
+      instructions: "Check focus", writePaths: ["web/"] };
+    const profiles = JSON.stringify([profile]);
+    const fleet = loadFleetConfig({ ...env, TEAM_AGENT_PROFILES_JSON: profiles });
+    expect(buildRepositoryRuntimeConfig(fleet, fleet.repositories[0]!).agentProfiles).toEqual([profile]);
+    const malformed = () => loadConfig({ ...env, TEAM_AGENT_PROFILES_JSON: "not-json-secret" });
+    expect(malformed).toThrow(/TEAM_AGENT_PROFILES_JSON/);
+    expect(malformed).not.toThrow(/not-json-secret/);
+    expect(() => loadConfig({ ...env, TEAM_AGENT_PROFILES_JSON: profiles.replace("web/", ".env") })).toThrow();
+  });
+
+  it("loads scoped agent profiles from a fleet file and rejects invalid grants", () => {
+    const directory = mkdtempSync(join(tmpdir(), "worker-profiles-"));
+    cleanupPaths.push(directory);
+    const configFile = join(directory, "fleet.json");
+    const profile = { id: "api", name: "API", role: "backend", enabled: true, specialty: "HTTP",
+      instructions: "", writePaths: ["services/"], model: "model", budget: 123 };
+    const load = (writePaths: string[]) => {
+      writeFileSync(configFile, JSON.stringify({
+        worker: { id: "worker-1" }, taskTracker: { provider: "internal", storage: "memory" },
+        repositories: [{ name: "api", repoPath: "/workspace/api", gitlabProjectId: "42", queues: ["DEV"],
+          teamModeEnabled: true, agentProfiles: [{ ...profile, writePaths }] }],
+      }));
+      return loadFleetConfig({ ...baseFleetEnv(), WORKER_CONFIG_FILE: configFile, NODE_ENV: "test" });
+    };
+    const fleet = load(profile.writePaths);
+    expect(buildRepositoryRuntimeConfig(fleet, fleet.repositories[0]!).agentProfiles).toEqual([profile]);
+    expect(() => load(["../"])).toThrow(/относительный путь/);
+  });
+
   it("parses fleet project manager config and repository overrides", () => {
     const directory = mkdtempSync(join(tmpdir(), "ai-worker-fleet-config-"));
     cleanupPaths.push(directory);

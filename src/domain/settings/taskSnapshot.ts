@@ -1,6 +1,6 @@
 import type { TaskRecord, TaskTrackerClient } from "../taskTracker/types.js";
 import type { ManagedExecutionSnapshot } from "./runtime.js";
-import { validateDefinition } from "./validation.js";
+import { object, validateDefinition } from "./validation.js";
 
 /** Pins non-secret configuration for the task, including resume/review after process restarts. */
 export const pinManagedTaskConfiguration = async (
@@ -10,7 +10,17 @@ export const pinManagedTaskConfiguration = async (
   if (previous) {
     const payload = previous.payload;
     if (!payload || typeof payload.revision !== "number") throw new Error("Invalid stored managed task configuration.");
-    const definition = validateDefinition(payload.definition);
+    let stored = object(payload.definition);
+    // Older events may contain the redaction marker. Never guess a budget from
+    // a newer project revision or silently resume without the original limit.
+    if (stored.tokenBudget === "[redacted]") {
+      if (payload.revision !== snapshot.active.revision || !snapshot.active.definition.tokenBudget) {
+        throw new Error("Cannot recover the redacted budget of an older project revision.");
+      }
+      const budget = snapshot.active.definition.tokenBudget;
+      stored = { ...stored, tokenBudget: budget };
+    }
+    const definition = validateDefinition(stored);
     if (definition.connectionId !== snapshot.active.definition.connectionId || definition.gitlabProjectId !== snapshot.active.definition.gitlabProjectId) {
       throw new Error("Pinned task configuration belongs to a different repository.");
     }

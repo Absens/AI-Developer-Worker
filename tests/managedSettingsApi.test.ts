@@ -103,6 +103,12 @@ it("validates, stores and applies optional project checks through the settings A
     coverageCommand: "coverage",
     coverageReportFile: "coverage/summary.json",
     minCoveragePercent: 78.5,
+    tokenBudget: 12345,
+    teamModeEnabled: true,
+    agentProfiles: [{
+      id: "ui", name: "UI", role: "frontend", enabled: true, model: "small-model",
+      specialty: "UI forms", instructions: "Internal team preferences", budget: 2000, writePaths: ["web/"],
+    }],
     visualRegressionCommand: "visual",
     maxReviewFixAttempts: 0,
   };
@@ -114,6 +120,23 @@ it("validates, stores and applies optional project checks through the settings A
   });
   await f.settings.applyPending(project.id);
   expect((await f.settings.executionSnapshot(project.id))?.active).toMatchObject({ revision: 2, definition: options });
+  const state = await f.request("/api/settings");
+  expect(state.body.projects[0]).toMatchObject({ desired: options, active: { definition: options } });
+  const task = await f.request("/api/tasks", "developer", "POST", {
+    title: "Test", description: "Test team settings", repositoryName: project.id,
+  });
+  const taskId = task.body.task.id;
+  await f.tracker.appendEvent(taskId, {
+    kind: "managed_configuration_pinned", source: "worker_agent", actor: { owner: "worker_agent", id: "worker" },
+    message: "Configuration pinned", payload: { revision: 2, definition: options },
+  });
+  for (const suffix of ["", "/events"]) {
+    const response = await f.request(`/api/tasks/${taskId}${suffix}`, "viewer");
+    expect(response.status).toBe(200);
+    expect(JSON.stringify(response.body)).not.toContain("Internal team preferences");
+    expect((response.body.task ?? response.body).events.at(-1).payload).toEqual({ revision: 2 });
+  }
+  expect((await f.tracker.getTask(taskId)).events.at(-1)?.payload?.definition).toMatchObject(options);
 });
 it("lists and routes two distinct active repositories, observes applied changes and rejects paused projects", async () => {
   const f = await setup();
@@ -296,4 +319,38 @@ it("updates project manager capabilities and drops paused profiles on live reloa
     expect(controller.fleet.repositories).toEqual([]);
     await change(false);
   } finally { await controller.stop(); await pool.end(); }
+});
+
+it("updates only the team under the registry revision and preserves commands hidden in the HTTP view", async () => {
+  const f = await setup();
+  const connection = await f.request("/api/settings/connections", "admin", "POST", {
+    expectedRevision: 0, name: "GitLab", origin: "https://gitlab.test", token: "fixture-token",
+  });
+  const project = await enableProject(f, connection.body.connections[0].id, "42", "main");
+  await f.settings.applyPending(project.id);
+  const testCommand = "DUMMY_KEY=fixture npm test";
+  await f.settings.saveProject(project.id, { ...project.definition, testCommand, tokenBudget: 70000 },
+    (await f.store.read()).revision, "admin");
+  const path = `/api/settings/projects/${project.id}/team`;
+  const view = (await f.request("/api/settings")).body;
+  expect(view.projects[0].desired.testCommand).toContain("[redacted]");
+  const profile = { id: "data", role: "backend", enabled: true, name: "Data", specialty: "SQL",
+    instructions: "Review queries", writePaths: ["src/db/"] };
+  const body = { expectedRevision: view.revision, teamModeEnabled: true, agentProfiles: [profile] };
+  expect((await f.request(path, "developer", "PUT", body)).status).toBe(403);
+  for (const invalid of [{ testCommand: "ignored" }, { agentProfiles: null }, { teamModeEnabled: "false" },
+    { agentProfiles: [{ ...profile, role: "reviewer" }] }, { agentProfiles: [profile, profile] }]) {
+    expect((await f.request(path, "admin", "PUT", { ...body, ...invalid })).status).toBe(400);
+  }
+  const saved = await f.request(path, "admin", "PUT", body);
+  expect(saved).toMatchObject({ status: 200, body: { projects: [{
+    revision: 3, status: "pending", active: { revision: 1 },
+    desired: { teamModeEnabled: true, agentProfiles: [profile], tokenBudget: 70000 },
+  }] } });
+  expect((await f.request(path, "admin", "PUT", { ...body, agentProfiles: [] })).status).toBe(409);
+  expect(f.store.audit.at(-1)).toMatchObject({ action: "project_team_updated" });
+  await f.settings.applyPending(project.id);
+  expect((await f.settings.executionSnapshot(project.id))?.active).toMatchObject({
+    revision: 3, definition: { ...project.definition, testCommand, tokenBudget: 70000, agentProfiles: [profile] },
+  });
 });

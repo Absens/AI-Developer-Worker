@@ -99,6 +99,7 @@ export class App {
       testId: 'nav-operations',
       capability: 'canReadOperations',
     },
+    { label: 'Конструктор агентов', icon: 'pi pi-users', route: '/agents', testId: 'nav-agents', capability: 'canManageSettings' },
     { label: 'Настройки', icon: 'pi pi-cog', route: '/settings', testId: 'nav-settings', capability: 'canManageSettings' },
   ];
   protected readonly visibleNavItems = computed(() => {

@@ -34,6 +34,7 @@ it("uses the pinned gates and repair budget instead of newly saved settings", ()
     minCoveragePercent: 82.5,
     visualRegressionCommand: "compare",
     teamModeEnabled: true,
+    agentProfiles: [{ id: "api", name: "API", enabled: true, role: "backend", specialty: "API", instructions: "", writePaths: ["src/"] }],
     economyModel: "small-model", tokenBudget: 12345,
     visualQaDir: "dist/browser", visualQaPath: "/catalog", qaScenariosEnabled: true,
     maxReviewFixAttempts: 0,
@@ -57,6 +58,8 @@ it("uses the pinned gates and repair budget instead of newly saved settings", ()
 
   expect(config.independentReviewerEnabled).toBe(true);
   expect(config.teamModeEnabled).toBe(true);
+  expect(profile.agentProfiles).toEqual(pinned.agentProfiles);
+  expect(config.agentProfiles).toEqual(pinned.agentProfiles);
   expect(config).toMatchObject({ economyModel: "small-model", tokenBudget: 12345 });
   expect(profile.repoPath).toBe(repoPath);
   expect(buildQualityGates(config).filter(({ command }) => command).map(({ id, command }) => [id, command]))

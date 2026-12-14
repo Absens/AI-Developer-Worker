@@ -46,6 +46,11 @@ export const redactSecrets = <T>(value: T, maxChars = DEFAULT_MAX_CHARS): T => {
   if (typeof value === "object" && value !== null) {
     const result: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value)) {
+      // Managed settings and pinned task revisions must round-trip this numeric limit.
+      if (key === "tokenBudget" && typeof entry === "number" && Number.isInteger(entry) && entry >= 1 && entry <= 1_000_000_000) {
+        result[key] = entry;
+        continue;
+      }
       if (
         /(token|password|secret|authorization|webhook)/i.test(key) ||
         /(?:api|private|access|secret)key/i.test(key)

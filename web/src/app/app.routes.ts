@@ -24,6 +24,11 @@ export const routes: Routes = [
   { path: 'operations', component: OperationsPageComponent, title: 'Операции' },
   { path: 'goals', component: GoalsPageComponent, title: 'Цели проекта' },
   { path: 'goals/:goalId', component: GoalDetailPageComponent, title: 'Цель проекта' },
+  {
+    path: 'agents', title: 'Конструктор агентов',
+    loadComponent: () => import('./pages/agent-builder.component').then(m => m.AgentBuilderComponent),
+    canDeactivate: [(page: import('./pages/agent-builder.component').AgentBuilderComponent) => page.canLeave()],
+  },
   { path: 'settings', component: SettingsPageComponent, title: 'Настройки и проекты' },
   { path: ':taskId', component: TaskDetailPageComponent, title: 'Задача' },
   { path: '**', component: NotFoundPageComponent, title: 'Страница не найдена' },

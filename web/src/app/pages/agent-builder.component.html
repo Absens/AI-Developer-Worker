@@ -1,0 +1,162 @@
+<div class="page" data-testid="agent-builder">
+  <header class="page__header">
+    <div><h1>Конструктор агентов</h1><p>Настройте состав команды и правила работы для новых задач проекта.</p></div>
+    @if (allowed()) {
+      <button (click)="reload()" [disabled]="saving() || loading()" data-testid="agents-refresh">
+        <i class="pi pi-refresh" aria-hidden="true"></i> {{conflict() ? 'Загрузить актуальную версию' : 'Обновить'}}
+      </button>
+    }
+  </header>
+  @if (!allowed()) {
+    <p role="alert">Конструктор доступен администратору в управляемом режиме.</p>
+  } @else {
+    @if (error()) { <p role="alert" data-testid="agents-error">{{error()}}</p> }
+    @if (notice() && !dirty()) { <p role="status" data-testid="agents-notice">{{notice()}}</p> }
+    @if (loading() && !selected()) { <p role="status">Загружаем настройки…</p> }
+    @if (!projects().length && !loading() && !error()) {
+      <section class="surface empty">
+        <h2>Сначала добавьте проект</h2>
+        <a routerLink="/settings">Перейти к настройкам GitLab</a>
+      </section>
+    }
+    @if (projects().length) {
+      <div class="surface control">
+        <label class="field"><span>Проект</span>
+          <select #projectInput data-testid="agents-project" [disabled]="loading() || saving()"
+            [ngModel]="selected()?.id || ''" (change)="switchProject(projectInput)">
+            @if (!selected()) { <option disabled value="">Выберите проект</option> }
+            @for (project of projects(); track project.id) { <option [value]="project.id">{{project.desired.name}} · GitLab #{{project.desired.gitlabProjectId}} · {{project.desired.baseBranch}}</option> }
+          </select>
+        </label>
+        @if (selected(); as project) {
+          <div class="version">
+            <strong data-testid="agents-status">{{status[project.status]}}</strong>
+            <small>Сохранено v{{project.revision}} · {{project.active ? 'Активно v' + project.active.revision : 'Нет активной версии'}}</small>
+          </div>
+          <label class="toggle">
+            <input data-testid="agents-team" type="checkbox" [ngModel]="team()" (ngModelChange)="team.set($event)" [disabled]="saving() || loading()" />
+            Командный режим
+          </label>
+        }
+      </div>
+    }
+
+    @if (selected(); as project) {
+      @if (project.lastError) { <p role="alert">{{project.lastError}}</p> }
+      @if (project.status === 'pending') {
+        <p role="status">Воркер применит версию v{{project.revision}} между запусками. Уже начатые задачи сохранят прежние настройки.</p>
+      }
+      <section class="flow" aria-label="Состав команды" [class.off]="!team()">
+        <div><small>Планирование</small><b>{{single('planner')}}</b></div>
+        <i class="pi pi-arrow-right" aria-hidden="true"></i>
+        <div><small>Исполнение</small><b>{{executors().length ? 'Активных профилей · ' + active().length : 'Фронтенд, бэкенд и QA'}}</b></div>
+        <i class="pi pi-arrow-right" aria-hidden="true"></i>
+        <div><small>Обязательное ревью</small><b>{{single('reviewer')}}</b></div>
+        <p>
+          @if (!team()) { Командный режим выключен. Включите его, чтобы новые задачи использовали эту команду. }
+          @else {
+            @if (executors().length) { Планировщик выбирает только из включённых исполнителей. }
+            @else { Добавьте своего исполнителя, чтобы заменить стандартный набор. }
+            @if (project.desired.tokenBudget) { Общий бюджет на запуск — {{project.desired.tokenBudget.toLocaleString('ru-RU')}} токенов. }
+            @else { Общий бюджет проекта не задан. }
+          }
+        </p>
+      </section>
+
+      <fieldset class="layout" [disabled]="saving() || loading()">
+        <section class="surface roster">
+          <div class="line"><h2>Профили</h2><small>{{drafts().length}} из 12</small></div>
+          <label class="field"><span>Шаблон</span>
+            <select [(ngModel)]="template" data-testid="agents-template">
+              @for (role of roles; track role) { <option [value]="role">{{templates[role].name}}</option> }
+            </select>
+          </label>
+          <button data-testid="agents-add" (click)="add()" [disabled]="drafts().length >= 12">
+            <i class="pi pi-plus" aria-hidden="true"></i> Добавить агента
+          </button>
+          <div class="members">
+            @for (draft of drafts(); track $index) {
+              <button [attr.data-testid]="'agent-' + $index" (click)="choose($index)" [attr.aria-pressed]="index() === $index">
+                <i class="pi" [class]="templates[draft.role].icon" aria-hidden="true"></i>
+                <span>{{draft.name || 'Без имени'}}
+                  <small>{{templates[draft.role].name}} · {{issues()[$index] ? 'Ошибка' : draft.enabled ? 'Включён' : 'Выключен'}}</small>
+                  @if (draft.model || draft.budget) {
+                    <small>{{draft.model || 'Модель проекта'}}{{draft.budget ? ' · ' + draft.budget + ' ток.' : ''}}</small>
+                  }
+                </span>
+              </button>
+            }
+          </div>
+        </section>
+
+        @if (current(); as a) {
+          <section class="surface editor">
+            <div class="line">
+              <h2>Профиль агента</h2>
+              <label class="toggle"><input data-testid="agent-enabled" type="checkbox" [ngModel]="a.enabled" (ngModelChange)="update({enabled:$event})"> Включён</label>
+            </div>
+            <div class="fields">
+              <label class="field"><span>Имя</span>
+                <input data-testid="agent-name" id="agent-name" maxlength="80" [ngModel]="a.name" (ngModelChange)="update({name:$event})">
+              </label>
+              <label class="field"><span>ID агента</span>
+                <input data-testid="agent-id" maxlength="32" [ngModel]="a.id" (ngModelChange)="update({id:$event})" spellcheck="false">
+              </label>
+              <label class="field"><span>Роль</span>
+                <select data-testid="agent-role" [ngModel]="a.role" (ngModelChange)="update({role:$event})">
+                  @for (role of roles; track role) { <option [value]="role">{{templates[role].name}}</option> }
+                </select>
+              </label>
+              <label class="field"><span>Специализация</span>
+                <input data-testid="agent-specialty" maxlength="160" [ngModel]="a.specialty" (ngModelChange)="update({specialty:$event})">
+              </label>
+            </div>
+            <label class="field"><span>Инструкции · {{a.instructions.length}} / 3000</span>
+              <textarea data-testid="agent-instructions" rows="4" maxlength="3000" [ngModel]="a.instructions" (ngModelChange)="update({instructions:$event})"></textarea>
+              <small>Инструкции передаются модели и сохраняются в версии проекта. Не указывайте пароли и ключи доступа.</small>
+            </label>
+            @if (readOnly(a.role)) {
+              <p class="hint">Только чтение. Можно включить один профиль этой роли. Если выключить его, работу выполнит штатный агент.</p>
+            } @else {
+              <label class="field"><span>Разрешённые пути</span>
+                <textarea data-testid="agent-paths" rows="2" spellcheck="false" [ngModel]="a.paths" (ngModelChange)="update({paths:$event})"></textarea>
+                <small>До 16 путей, каждый с новой строки. Для каталога укажите <code>src/</code>, для файла <code>src/a.ts</code>. Единственная строка <code>*</code> разрешает весь проект, кроме защищённых файлов.</small>
+                <small>Пути ограничивают принимаемые изменения этого исполнителя. Они не ограничивают другие вызовы и автоматические исправления.</small>
+              </label>
+            }
+            <div class="fields">
+              <label class="field"><span>Модель</span>
+                <input data-testid="agent-model" maxlength="120" spellcheck="false" [placeholder]="project.desired.model || 'По умолчанию'" [ngModel]="a.model || ''" (ngModelChange)="update({model:$event || undefined})">
+              </label>
+              <label class="field"><span>Бюджет на запуск, токены</span>
+                <input data-testid="agent-budget" inputmode="numeric" placeholder="Без отдельного лимита" [ngModel]="a.budget" (ngModelChange)="update({budget:$event})">
+              </label>
+            </div>
+            <small>Лимит можно оставить пустым. Он учитывает все вызовы агента за один запуск. Воркер проверяет расход после вызова. Если лимит превышен или нет данных о расходе, результат отклоняется.</small>
+            <div class="line">
+              <button data-testid="agent-duplicate" (click)="add(a)" [disabled]="drafts().length >= 12"><i class="pi pi-copy" aria-hidden="true"></i> Дублировать</button>
+              @if (deleting) {
+                <button (click)="deleting = false">Отмена</button>
+                <button class="danger" data-testid="agent-confirm-delete" (click)="remove()">Подтвердить удаление</button>
+              } @else {
+                <button class="danger" data-testid="agent-delete" (click)="deleting = true">Удалить профиль</button>
+              }
+            </div>
+          </section>
+        } @else {
+          <section class="surface empty">
+            <i class="pi pi-users" aria-hidden="true"></i>
+            <h2>Стандартная команда</h2>
+            <p>Выберите шаблон и добавьте первый профиль. Проверьте пути шаблона перед сохранением.</p>
+          </section>
+        }
+      </fieldset>
+      <footer class="surface line">
+        @if (validation()) { <p role="alert" data-testid="agents-invalid">{{validation()}}</p> }
+        @else { <span>{{dirty() ? 'Есть несохранённые изменения' : 'Изменений нет'}}</span> }
+        <button class="primary" data-testid="agents-save" (click)="save()"
+          [disabled]="!dirty() || !!validation() || conflict() || saving() || loading()">{{saving() ? 'Сохраняем…' : 'Сохранить команду'}}</button>
+      </footer>
+    }
+  }
+</div>

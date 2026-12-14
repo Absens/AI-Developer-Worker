@@ -74,6 +74,9 @@ it("pins configuration for resume/review, while fresh tasks get a newer revision
   await pinManagedTaskConfiguration(tracker, task, original, "worker");
   const document = await f.store.read();
   const newSettings = {
+    tokenBudget: 10_000,
+    agentProfiles: [{ id: "qa", role: "qa", name: "QA", enabled: true, specialty: "Smoke",
+      instructions: "Проверяй ошибки.\nДобавляй тесты.", budget: 700, writePaths: ["tests/"] }],
     securityScanCommand: "scan",
     sastCommand: "static-analysis",
     coverageCommand: "coverage",
@@ -98,14 +101,24 @@ it("pins configuration for resume/review, while fresh tasks get a newer revision
   const pinnedFresh = await pinManagedTaskConfiguration(tracker, fresh, changed, "worker");
   expect(pinnedFresh.active.revision).toBe(2);
   expect(pinnedFresh.active.definition).toMatchObject(newSettings);
+  const event = (await tracker.getTask(fresh.id)).events.find(e => e.kind === "managed_configuration_pinned")!;
+  expect(event.payload?.definition).toMatchObject({ tokenBudget: 10_000 });
+  const legacy = await tracker.createTask({ title: "Existing task", description: "Old event", createdBy: { owner: "human", id: "admin" } });
+  await tracker.appendEvent(legacy.id, { kind: event.kind, source: event.source,
+    payload: { definition: { ...changed.active.definition, tokenBudget: "[redacted]" }, revision: changed.active.revision } });
+  const oldTask = await tracker.getTask(legacy.id);
+  expect(oldTask.events.at(-1)?.payload?.definition).toMatchObject({ tokenBudget: "[redacted]" });
+  const recovered = await pinManagedTaskConfiguration(tracker, oldTask, changed, "worker");
+  expect(recovered.active.definition.tokenBudget).toBe(10_000);
 
   const applied = await f.store.read();
   await f.service.saveProject(f.id, {
-    ...applied.projects[0]!.desired, coverageCommand: "new-coverage", minCoveragePercent: 80, maxReviewFixAttempts: 3,
+    ...applied.projects[0]!.desired, agentProfiles: [], tokenBudget: 20_000, coverageCommand: "new-coverage", minCoveragePercent: 80, maxReviewFixAttempts: 3,
   }, applied.revision, "admin");
   await f.service.applyPending(f.id);
   const latest = (await f.service.executionSnapshot(f.id))!;
   expect(latest.active.definition.minCoveragePercent).toBe(80);
+  await expect(pinManagedTaskConfiguration(tracker, oldTask, latest, "worker")).rejects.toThrow("redacted budget");
   const resumedFresh = await pinManagedTaskConfiguration(tracker, await tracker.getTask(fresh.id), latest, "worker");
   expect(resumedFresh.active.revision).toBe(2);
   expect(resumedFresh.active.definition).toMatchObject(newSettings);

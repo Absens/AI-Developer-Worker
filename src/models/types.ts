@@ -1,3 +1,4 @@
+import type { AgentProfile } from "../domain/agentProfiles.js";
 import type {
   ProjectManagerConfig,
   RepositoryProjectManagerConfig,
@@ -572,6 +573,7 @@ export interface AppConfig {
   economyModel?: string;
   tokenBudget?: number;
   teamModeEnabled?: boolean;
+  agentProfiles?: AgentProfile[];
   qaScenariosEnabled?: boolean;
   visualRegressionCommand?: string;
   visualRegressionArtifactsDir?: string;
@@ -673,6 +675,7 @@ export interface RepositoryProfile {
   economyModel?: string;
   tokenBudget?: number;
   teamModeEnabled?: boolean;
+  agentProfiles?: AgentProfile[];
   qaScenariosEnabled?: boolean;
   visualRegressionCommand?: string;
   visualRegressionArtifactsDir?: string;

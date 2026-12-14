@@ -1005,10 +1005,12 @@ export class InternalWorkerOrchestrator {
         imageContext,
       );
       const policy = executionPolicy(context.config, analysisDecision);
-      const teamMode = context.config.teamModeEnabled && !resumeContext;
+      // A clarification must not bypass a configured team's file restrictions.
+      const teamMode = context.config.teamModeEnabled && (!resumeContext || !!context.config.agentProfiles?.length);
       const execution = await this.runCodexStage(context, task.id, "implementation", (observer) => {
         if (teamMode) {
           return runTeamImplementation({
+            profiles: context.config.agentProfiles,
             policy,
             repoPath: context.config.repoPath,
             codex: context.codex,
