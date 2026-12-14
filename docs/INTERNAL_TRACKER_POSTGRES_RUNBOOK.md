@@ -1,43 +1,52 @@
-# Внутренний трекер: PostgreSQL и эксплуатация
+# Внутренний трекер и PostgreSQL
 
-В production-режиме `TASK_TRACKER_PROVIDER=internal` состояние задач и выполнение очереди хранятся в PostgreSQL. Режим `yandex` остаётся отдельным вариантом runtime и не требует этой БД.
+Внутренний трекер хранит в PostgreSQL задачи, ревизии, вопросы, результаты проверок, ссылки на MR, цели и историю действий. В режиме Managed в этой же БД лежат настройки и зашифрованные токены. Для прямого доступа к Yandex Tracker хранилище внутреннего трекера не требуется.
+
+## Выберите способ запуска
+
+| Установка | База и миграции |
+| --- | --- |
+| [Managed](MANAGED_SETTINGS.md) | `compose.managed.yaml` создаёт PostgreSQL в отдельном томе. Воркер применяет миграции при старте, в том числе перед проверкой реестра в режиме preflight |
+| [Обычный Compose](LOCAL_DOCKER_RUN.md) | `compose.yaml` запускает сервис `migrate` после готовности PostgreSQL. Воркер ждёт его успешного завершения. Оба сервиса получают адрес БД внутри сети Compose |
+| [Node.js или Fleet](FLEET_OPERATIONAL_RUNBOOK.md) | Администратор предоставляет доступ к БД и запускает миграции отдельно. Команды npm читают `.env` в корне проекта |
+
+Не запускайте миграции одновременно с нескольких узлов. Перед обновлением сделайте резервную копию. Дождитесь завершения активных задач и остановите процессы, которые пишут в БД.
 
 ## Включение
+
+Для запуска из исходников замените соответствующие строки в `.env`. Укажите адрес БД, доступный именно с машины воркера. Имя `postgres` из Compose обычно недоступно с хоста. Замените условный пароль в примере и закодируйте специальные символы в URL.
 
 ```env
 TASK_TRACKER_PROVIDER=internal
 TASK_TRACKER_STORAGE=postgres
-TASK_TRACKER_DATABASE_URL=postgres://tracker:YOUR_PASSWORD@postgres:5432/ai_developer_tasks
+TASK_TRACKER_DATABASE_URL=postgresql://tracker:YOUR_PASSWORD@127.0.0.1:5432/ai_developer_tasks
 TASK_INTAKE_MODE=standalone
 YANDEX_SYNC_ENABLED=false
+LOCK_BACKEND=none
 ```
 
-Указанный URL **пример**. Включайте отдельного пользователя и надёжный пароль; значение `tracker:tracker` из демонстрационного `compose.yaml` нельзя оставлять для внешне доступной production-БД.
+`LOCK_BACKEND=none` отключает механизм комментариев Yandex. Внутренний трекер по-прежнему резервирует задачу и репозиторий в PostgreSQL. Значение `tracker` из `.env.example` несовместимо с `internal`.
 
-Если Yandex выступает источником/зеркалом задач:
-
-```env
-TASK_INTAKE_MODE=yandex_integration
-YANDEX_SYNC_ENABLED=true
-TRACKER_TOKEN=...
-TRACKER_ORG_ID=...
-TRACKER_STATUS_MAP_FILE=./config/trackerStatusMap.example.json
-```
-
-Также поддерживаются `hybrid`, `system_only` и `ai_proposed`; настройку смотрите в [ENV_CONFIGURATION.md](ENV_CONFIGURATION.md).
+Для синхронизации с Yandex в режиме env/Fleet выберите `TASK_INTAKE_MODE=yandex_integration` или `hybrid`, задайте `YANDEX_SYNC_ENABLED=true`, доступы Tracker и карту статусов. Остальные режимы описаны в [справочнике](ENV_CONFIGURATION.md). Managed работает в `standalone`.
 
 ## Миграции и preflight
 
-Перед первым запуском и после обновления версии:
+Выполните из корня проекта после установки зависимостей и настройки `.env`.
 
 ```bash
 npm run tracker:migrate
 npm run preflight
 ```
 
-Preflight выявляет недоступность базы, отсутствующую метаинформацию миграций, ожидающие миграции, отсутствие обязательных таблиц/индексов и поддержки атомарного `FOR UPDATE SKIP LOCKED` для claim очереди.
+Первая команда выводит применённые версии. При повторном запуске на актуальной БД она сообщает `Internal tracker schema is already up to date.` Если контрольная сумма отличается, проверьте версию приложения и исходный SQL. Не исправляйте историю миграций вручную.
+
+В режиме env/Fleet проверка `preflight` выявляет недоступность БД, отсутствие таблицы миграций, ожидающие миграции, недостающие таблицы и индексы. Также проверяется поддержка `FOR UPDATE SKIP LOCKED`. Команда проверяет и другие интеграции, по умолчанию запускает тесты и линтер проекта. [Условия запуска](../README.md#проверка-запуска-через-env).
+
+В Managed результат `managed_registry` подтверждает чтение реестра после миграций. Готовность GitLab и Codex проверяется при применении проекта. Проверьте статус конкретного проекта в **Управление → Настройки**.
 
 ## Хранение и очистка
+
+В режиме env/Fleet для внутреннего трекера доступны параметры периодической очистки.
 
 ```env
 TASK_TRACKER_RETENTION_RAW_LOG_DAYS=30
@@ -50,47 +59,73 @@ TASK_TRACKER_METRICS_ENABLED=true
 TASK_TRACKER_REDACTION_ENABLED=true
 ```
 
-Cleanup удаляет устаревшие сырые логи, метаданные validation artifacts, старые released leases и неактуальные proposals. Краткая история задач и решений остаётся в `tasks`, `task_events`, `task_decisions` и связанных таблицах.
+[Обработчик очистки](../src/integrations/internalTracker/cleanup.ts) удаляет записи старых сырых логов, краткосрочных артефактов, артефактов проверок и уже освобождённых блокировок. Он также обрабатывает устаревшие предложения. Итоги записываются в `internal_tracker_cleanup_runs`.
+
+Параметр `TASK_TRACKER_RETENTION_HISTORY_DAYS` сам по себе не удаляет задачи, события и решения по возрасту. Для файлов на диске и архивов Visual QA настройте отдельное хранение. В [Managed](../src/managedApplication.ts) этот периодический обработчик не запускается. Контролируйте рост БД и томов отдельно.
 
 ## Доступ к UI/API
 
-Для интерфейса за пределами localhost необходима настроенная авторизация. Используйте `TASK_TRACKER_SYSTEM_TOKEN` / `TASK_TRACKER_AGENT_TOKEN` и проверенную конфигурацию reverse proxy. Не совмещайте `TASK_TRACKER_HUMAN_AUTH_MODE=localhost` с публичным `TASK_TRACKER_UI_BIND_HOST=0.0.0.0`.
+Настройте [авторизацию и права](OBSERVABILITY_RUNBOOK.md#авторизация-и-права) до публикации HTTP-сервера. Для внешнего адреса env/Fleet с включённым интерфейсом preflight требует `TASK_TRACKER_SYSTEM_TOKEN` и `TASK_TRACKER_AGENT_TOKEN`. Не используйте `localhost` как способ авторизации на внешнем интерфейсе. В Managed Compose вход администратора по токену ограничен локальным портом хоста.
 
 ## Резервные копии
 
-Создавайте бэкапы встроенными средствами PostgreSQL, храните их отдельно от основного сервера и периодически проверяйте восстановление.
+Храните дамп на защищённом носителе отдельно от сервера. Для Managed дополнительно сохраните **исходный `SETTINGS_ENCRYPTION_KEY`** отдельно от дампа. Без него восстановленные токены GitLab и Telegram не расшифруются. Сохраните параметры развёртывания, копии рабочих каталогов, состояние Codex, память и диалоги по своей политике доступа. Эти файлы не входят в дамп PostgreSQL.
+
+Для внешней БД используйте клиентские утилиты PostgreSQL и защищённую конфигурацию подключения, например `PGSERVICE` и `.pgpass`. Для примеров ниже предполагается Bash. Подготовьте пустой каталог резервной копии вне репозитория.
 
 ```bash
-pg_dump "$TASK_TRACKER_DATABASE_URL" --format=custom --file=ai-developer-tasks.dump
+umask 077
+PGSERVICE=worker_source pg_dump --format=custom --file=ai-developer-tasks.dump
+pg_restore --list ai-developer-tasks.dump > /dev/null
 ```
 
-Для демонстрационного Compose:
+Для Managed Compose из корня проекта можно использовать утилиты самого контейнера. Заранее создайте закрытый каталог `$HOME/worker-backup`, используйте новое имя файла для каждой копии.
 
 ```bash
-docker compose exec postgres pg_dump -U tracker -d ai_developer_tasks --format=custom --file=/tmp/ai-developer-tasks.dump
-docker compose cp postgres:/tmp/ai-developer-tasks.dump ./ai-developer-tasks.dump
+umask 077
+archive="$HOME/worker-backup/tasks-$(date -u +%Y%m%dT%H%M%SZ).dump"
+docker compose --env-file .env.managed -f compose.managed.yaml exec -T postgres pg_dump -U tracker -d ai_developer_tasks --format=custom > "$archive"
+docker compose --env-file .env.managed -f compose.managed.yaml exec -T postgres pg_restore --list < "$archive" > /dev/null
 ```
+
+Для обычного Compose замените префикс `docker compose --env-file .env.managed -f compose.managed.yaml` на `docker compose -f compose.yaml`. Проверяйте код завершения каждой команды. Чтение оглавления проверяет формат файла. Для проверки восстановления нужна отдельная БД.
 
 ## Восстановление
 
-Восстанавливайте в заранее подготовленную пустую/изолированную базу: `--clean` удаляет существующие объекты и данные.
+1. Подготовьте **пустую изолированную БД** с нужным владельцем. Исключите доступ тестовых воркеров к рабочим очередям и внешним сервисам. Убедитесь, что профиль `worker_restore` указывает именно на эту БД.
+2. Проверьте адрес и имя назначения, затем восстановите архив из доверенного источника от имени будущего владельца. Подставьте путь к нужному файлу.
 
-```bash
-pg_restore --clean --if-exists --dbname "$TASK_TRACKER_DATABASE_URL" ai-developer-tasks.dump
-npm run preflight
+   ```bash
+   PGSERVICE=worker_restore psql -X -c 'SELECT current_database(), current_user, inet_server_addr(), inet_server_port();'
+   pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --dbname="service=worker_restore" ai-developer-tasks.dump
+   ```
+
+3. Сверьте версии в `internal_tracker_schema_migrations`, количество задач по статусам, выборочные ревизии и MR. Проверьте доступы приложения, при необходимости выдайте права заново. Перед запуском Managed подключите исходный ключ шифрования.
+4. До переключения убедитесь, что прежние воркеры остановлены и не перезапустятся. Сопоставьте активные задачи с состоянием Git и GitLab. При обновлении примените миграции способом из таблицы выше. Проверьте очередь, версии проектов и подключение к GitLab.
+
+Не используйте переход на прямой Yandex как способ восстановления внутренней БД. Переключение провайдера не переносит задачи и историю автоматически. Сохраните исходные данные и тома до завершения сверки.
+
+## Восстановление после истечения lease
+
+Если воркер успел только получить задачу (`claimed`), она может повторно попасть в очередь после истечения аренды. Для `analyzing`, `decomposing`, `implementing`, `validating` и `fixing_review` прежний исполнитель может продолжать работу даже после истечения срока. Трекер блокирует повторную выдачу этой задачи и других задач с тем же ключом рабочей копии.
+
+1. Найдите прежний воркер и его дочерние процессы. Остановите их и исключите автоматический перезапуск. Проверьте незакоммиченные файлы, ветку и MR.
+2. Убедитесь, что аренда истекла, и заново прочитайте статус задачи. Если остановка не подтверждена, **не отправляйте команду восстановления**.
+3. Оператор или администратор может вызвать human API с обычной авторизацией. Подставьте фактические ID и статус. Укажите выполненные проверки в `reason`.
+
+```http
+POST /api/tasks/<task-id>/commands/recover-abandoned HTTP/1.1
+Content-Type: application/json
+
+{
+  "expectedStatus": "analyzing",
+  "previousExecutorStopped": true,
+  "reason": "Прежний контейнер и его дочерние процессы остановлены, ветка и рабочая копия проверены"
+}
 ```
 
-Для Compose (после остановки воркера и проверки целевой БД):
+Активная аренда, изменившийся статус, недостаточные права, отсутствие подтверждения или причины блокируют операцию. PostgreSQL проверяет условие и меняет состояние в транзакции. Проверьте запись в истории. Из `fixing_review` задача возвращается в `review`, из остальных перечисленных стадий — в `ready`.
 
-```bash
-docker compose cp ./ai-developer-tasks.dump postgres:/tmp/ai-developer-tasks.dump
-docker compose exec postgres pg_restore --clean --if-exists -U tracker -d ai_developer_tasks /tmp/ai-developer-tasks.dump
-docker compose run --rm worker npm run preflight
-```
+Воркер перепроверяет владение перед публикацией. Уже отправленный запрос GitLab может завершиться после потери аренды. Сверьте фактическое состояние MR, прежде чем повторять действия.
 
-## Откат режима
-
-Можно временно вернуться к `TASK_TRACKER_PROVIDER=yandex`, отключив internal cleanup/metrics. **Не удаляйте PostgreSQL volume**, пока не завершены перенос задач, сверка статусов и сохранение audit history.
-
-Подробнее о миграциях — [README схемы](../src/integrations/internalTracker/migrations/README.md).
-
+[Схема и миграции](../src/integrations/internalTracker/migrations/README.md) · [Интеграционные тесты PostgreSQL](POSTGRES_INTEGRATION_TESTS.md) · [Политика валидации](VALIDATION_POLICY.md)
