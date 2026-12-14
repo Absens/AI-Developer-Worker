@@ -110,7 +110,15 @@ describe("CI foundation contract", () => {
   });
 
   it("checks backend types, all unit/smoke tests and production build", () => {
-    expect(commands("backend")).toEqual(["npm ci", "npm run typecheck", "npm test", "npm run build"]);
+    const isolation = "npm test -- --maxWorkers=1 --minWorkers=1 tests/executorIsolation.test.ts tests/diagnosticsRuntime.test.ts";
+    expect(commands("backend")).toEqual([
+      "npm ci", "npm run typecheck", expect.stringContaining("VISUAL_QA_CHROMIUM_PATH="),
+      expect.stringContaining("bwrap --version"), isolation, "npm test", "npm run build",
+    ]);
+    const step = job("backend").steps.find(s => s.run === isolation);
+    expect(step?.env?.WORKER_TEST_BUBBLEWRAP).toBe("1");
+    expect(step?.if).toBeUndefined();
+    expect(step?.["continue-on-error"]).not.toBe(true);
   });
 
   it("installs both lockfiles and checks Angular types, unit tests and build", () => {

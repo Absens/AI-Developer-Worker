@@ -37,6 +37,23 @@ jobs:
         run: npm ci
       - name: Typecheck backend
         run: npm run typecheck
+      - name: Locate Chrome for acceptance tests
+        run: |
+          chrome="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          test -n "$chrome"
+          "$chrome" --version
+          printf 'VISUAL_QA_CHROMIUM_PATH=%s\n' "$chrome" >> "$GITHUB_ENV"
+      - name: Install Linux isolation tools
+        run: |
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          bwrap --version
+      - name: Test offline execution and preview isolation
+        env:
+          WORKER_TEST_BUBBLEWRAP: "1"
+        run: npm test -- --maxWorkers=1 --minWorkers=1 tests/executorIsolation.test.ts tests/diagnosticsRuntime.test.ts
       - name: Unit and smoke tests
         # npm test includes tests/worker.smoke.test.ts and Telegram smoke tests.
         run: npm test
