@@ -161,7 +161,14 @@ const json = (response: ServerResponse, statusCode: number, body: unknown): void
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
   });
-  response.end(JSON.stringify(redactSecrets(body)));
+  // A task can be returned through detail, history and mutation responses.
+  // Keep the worker's pinned settings (including agent instructions) out of all of them.
+  response.end(JSON.stringify(redactSecrets(body), (_, value) => {
+    if (value?.kind === "managed_configuration_pinned" && value.payload) {
+      return { ...value, payload: { revision: value.payload.revision } };
+    }
+    return value;
+  }));
 };
 
 const text = (

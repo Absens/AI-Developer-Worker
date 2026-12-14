@@ -48,6 +48,7 @@ const managedProfile = (id: string, active: ActiveProject, repoPath: string): Re
     economyModel: definition.economyModel,
     tokenBudget: definition.tokenBudget,
     teamModeEnabled: definition.teamModeEnabled,
+    agentProfiles: definition.agentProfiles,
     visualQaDir: definition.visualQaDir,
     visualQaPath: definition.visualQaPath,
     qaScenariosEnabled: definition.qaScenariosEnabled,

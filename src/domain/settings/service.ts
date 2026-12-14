@@ -3,7 +3,7 @@ import type { ProjectManagerApiDependencies } from "../../observability/taskTrac
 import { randomUUID } from "node:crypto";
 import { TokenCipher } from "./tokenCipher.js";
 import { object, revision, string, validateDefinition, validateOrigin } from "./validation.js";
-import { SettingsError, type ManagedProject, type SettingsDocument, type SettingsGateway, type SettingsStore, type SettingsWorkspace } from "./types.js";
+import { SettingsError, type ManagedProject, type ProjectDefinition, type SettingsDocument, type SettingsGateway, type SettingsStore, type SettingsWorkspace } from "./types.js";
 
 interface ManagedCatalogProject {
   id: string;
@@ -133,10 +133,31 @@ export class ManagedSettingsService {
         if (project.desired.connectionId !== definition.connectionId || project.desired.gitlabProjectId !== definition.gitlabProjectId) {
           throw new SettingsError(400, "Нельзя сменить репозиторий существующего проекта. Создайте новый проект.");
         }
-        project.desired = definition; project.revision++;
-        project.status = project.enabled ? "pending" : "draft"; delete project.lastError;
+        this.updateProject(project, definition);
       }
     });
+  }
+
+  async saveTeam(id: string, input: Record<string, unknown>, expected: number, actor: string): Promise<void> {
+    if (typeof input.teamModeEnabled !== "boolean" || !Array.isArray(input.agentProfiles) ||
+        Object.keys(input).some(key => !["expectedRevision", "teamModeEnabled", "agentProfiles"].includes(key))) {
+      throw new SettingsError(400, "Укажите командный режим и список профилей агентов.");
+    }
+    // Merge against the stored definition inside the revision check. The HTTP view
+    // can contain redacted commands and must never be written back by this editor.
+    await this.store.change(revision(expected), actor, "project_team_updated", data => {
+      const project = this.project(data, id);
+      this.updateProject(project, validateDefinition({
+        ...project.desired, teamModeEnabled: input.teamModeEnabled, agentProfiles: input.agentProfiles,
+      }));
+    });
+  }
+
+  private updateProject(project: ManagedProject, definition: ProjectDefinition): void {
+    project.desired = definition;
+    project.revision++;
+    project.status = project.enabled ? "pending" : "draft";
+    delete project.lastError;
   }
 
   async setEnabled(id: string, enabled: boolean, expected: number, actor: string): Promise<void> {

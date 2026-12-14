@@ -1,3 +1,5 @@
+import { validateAgentProfiles } from "../agentProfiles.js";
+import { ConfigurationError } from "../../utils/errors.js";
 import { validVisualQaSettings } from "../visualQaConfig.js";
 import { SettingsError, type ProjectDefinition } from "./types.js";
 
@@ -33,7 +35,7 @@ export const validateDefinition = (input: unknown): ProjectDefinition => {
   ] as const;
   const fields = [
     "name", "connectionId", "gitlabProjectId", "baseBranch", "testCommand", "lintCommand",
-    "timeoutSeconds", "maxFixAttempts", "maxReviewFixAttempts", "minCoveragePercent", "tokenBudget", "teamModeEnabled", "qaScenariosEnabled", ...optionalStrings,
+    "timeoutSeconds", "maxFixAttempts", "maxReviewFixAttempts", "minCoveragePercent", "tokenBudget", "teamModeEnabled", "agentProfiles", "qaScenariosEnabled", ...optionalStrings,
   ];
   if (Object.keys(body).some(key => !fields.includes(key))) throw new SettingsError(400, "Неизвестные поля настроек проекта.");
   const baseBranch = string(body.baseBranch, "baseBranch");
@@ -61,6 +63,14 @@ export const validateDefinition = (input: unknown): ProjectDefinition => {
   }
 
   if (body.tokenBudget != null) result.tokenBudget = boundedInt(body.tokenBudget, 1, 1_000_000_000);
+  if (body.agentProfiles !== undefined) {
+    try {
+      result.agentProfiles = validateAgentProfiles(body.agentProfiles);
+    } catch (error) {
+      if (error instanceof ConfigurationError) throw new SettingsError(400, error.message);
+      throw error;
+    }
+  }
   if (body.teamModeEnabled !== undefined) {
     if (typeof body.teamModeEnabled !== "boolean") throw new SettingsError(400, "Проверьте флаг командного режима.");
     result.teamModeEnabled = body.teamModeEnabled;

@@ -27,6 +27,13 @@ describe("redactSecrets", () => {
     expect(redacted.nested.apiKey).toBe("[redacted]");
   });
 
+  it("preserves only valid numeric tokenBudget limits", () => {
+    expect(redactSecrets({ tokenBudget: 1000, otherTokenBudget: 1000 })).toEqual({ tokenBudget: 1000, otherTokenBudget: "[redacted]" });
+    for (const tokenBudget of ["credential", 0, 1.5, 1_000_000_001, { secret: 5 }]) {
+      expect(redactSecrets({ tokenBudget })).toEqual({ tokenBudget: "[redacted]" });
+    }
+  });
+
   it("truncates long diagnostics", () => {
     const redacted = redactSecrets("x".repeat(20), 5);
 

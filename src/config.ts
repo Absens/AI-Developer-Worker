@@ -1,3 +1,4 @@
+import { validateAgentProfiles } from "./domain/agentProfiles.js";
 import { validVisualQaSettings, type VisualQaSettings } from "./domain/visualQaConfig.js";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -2285,6 +2286,17 @@ const visualQaSettings = (dir?: string, path?: string, qaScenariosEnabled = fals
   return visualQaDir ? { visualQaDir, ...(qaScenariosEnabled ? { qaScenariosEnabled } : {}), ...(visualQaPath ? { visualQaPath } : {}) } : {};
 };
 
+const parseTeamProfiles = (raw: string) => {
+  let profiles: unknown;
+  try {
+    profiles = JSON.parse(raw);
+  } catch {
+    // Never echo raw instructions or a potentially sensitive JSON fragment.
+    throw new ConfigurationError("TEAM_AGENT_PROFILES_JSON must be valid JSON.");
+  }
+  return validateAgentProfiles(profiles);
+};
+
 export const loadConfig = (env: NodeJS.ProcessEnv = process.env, options: { allowUnconfiguredRepository?: boolean } = {}): AppConfig => {
   const taskTracker = parseTaskTrackerConfig(env);
   const usesYandex = taskTrackerUsesYandex(taskTracker);
@@ -2414,6 +2426,8 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env, options: { allo
     tokenBudget: env.CODEX_TOKEN_BUDGET?.trim()
       ? parseStrictPositiveIntAtMost(env.CODEX_TOKEN_BUDGET, "CODEX_TOKEN_BUDGET", 1_000_000_000) : undefined,
     teamModeEnabled: parseBooleanFlag(env.TEAM_MODE_ENABLED, "TEAM_MODE_ENABLED", false),
+    ...(!options.allowUnconfiguredRepository && env.TEAM_AGENT_PROFILES_JSON?.trim()
+      ? { agentProfiles: parseTeamProfiles(env.TEAM_AGENT_PROFILES_JSON) } : {}),
     ...visualQaSettings(env.VISUAL_QA_DIR, env.VISUAL_QA_PATH, parseBooleanFlag(env.QA_SCENARIOS_ENABLED, "QA_SCENARIOS_ENABLED", false)),
     ...(env.VISUAL_REGRESSION_COMMAND?.trim()
       ? { visualRegressionCommand: env.VISUAL_REGRESSION_COMMAND.trim() }
@@ -2630,6 +2644,7 @@ const buildSingleRepositoryFleetConfig = (
       economyModel: config.economyModel,
       tokenBudget: config.tokenBudget,
       teamModeEnabled: config.teamModeEnabled,
+      agentProfiles: config.agentProfiles,
       ...visualQaSettings(config.visualQaDir, config.visualQaPath, config.qaScenariosEnabled),
       ...(config.visualRegressionCommand
         ? { visualRegressionCommand: config.visualRegressionCommand }
@@ -2822,6 +2837,7 @@ const parseRepositoryProfile = (
     economyModel: optionalProfileString(raw, "economyModel", path),
     tokenBudget: raw.tokenBudget == null ? undefined
       : optionalPositiveIntAtMost(raw.tokenBudget, `${path}.tokenBudget`, 1, 1_000_000_000),
+    ...(raw.agentProfiles === undefined ? {} : { agentProfiles: validateAgentProfiles(raw.agentProfiles) }),
     teamModeEnabled: optionalBoolean(raw.teamModeEnabled, `${path}.teamModeEnabled`, false),
     ...visualQaSettings(optionalProfileString(raw, "visualQaDir", path), optionalProfileString(raw, "visualQaPath", path),
       optionalBoolean(raw.qaScenariosEnabled, `${path}.qaScenariosEnabled`, false)),
@@ -3360,6 +3376,7 @@ export const buildRepositoryRuntimeConfig = (
   economyModel: repository.economyModel,
   tokenBudget: repository.tokenBudget,
   teamModeEnabled: repository.teamModeEnabled,
+  agentProfiles: repository.agentProfiles,
   ...visualQaSettings(repository.visualQaDir, repository.visualQaPath, repository.qaScenariosEnabled),
   ...(repository.visualRegressionCommand
     ? { visualRegressionCommand: repository.visualRegressionCommand }
