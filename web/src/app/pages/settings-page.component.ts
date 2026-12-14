@@ -265,6 +265,7 @@ export class SettingsPageComponent implements OnInit {
     const optionalText = [
       'buildCommand', 'typeCheckCommand', 'securityScanCommand', 'sastCommand',
       'coverageCommand', 'coverageReportFile', 'visualRegressionCommand', 'visualQaDir', 'visualQaPath', 'model', 'economyModel',
+      'previewDir', 'previewPath',
     ] as const;
     for (const key of optionalText) {
       const value = definition[key]?.trim();
@@ -272,6 +273,8 @@ export class SettingsPageComponent implements OnInit {
       else delete definition[key];
     }
     if (definition.tokenBudget == null) delete definition.tokenBudget;
+    if (!definition.premergeAcceptanceEnabled) delete definition.previewDir;
+    if (!definition.previewDir) delete definition.previewPath;
     if (!definition.visualQaDir) {
       delete definition.visualQaPath;
       delete definition.qaScenariosEnabled;

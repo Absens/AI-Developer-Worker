@@ -7,9 +7,56 @@ export interface Summary {
   status: string;
   updatedAt: string;
   state: QualityState;
+  premergePending?: boolean;
+}
+
+export interface PremergeReview {
+  commit: string;
+  validationId: string;
+  iid: number;
+  targetBranch: string;
+  approved: boolean;
+  released: boolean;
+  canApprove: boolean;
+  canRework: boolean;
+  criteria: {
+    id: string;
+    text: string;
+    check: string;
+    status: 'passed' | 'failed' | 'manual';
+    evidence: string;
+    gate?: string;
+  }[];
+  preview?: { available: boolean; expiresAt: string; path: string };
+}
+
+export interface PremergeVersion {
+  expectedRevisionNumber: number;
+  expectedUpdatedAt: string;
+  expectedCommit: string;
+  expectedValidationId: string;
+  expectedMergeRequestIid: number;
+}
+
+export type PreviewViewport = 'desktop' | 'mobile';
+export type PreviewKey = 'Enter' | 'Tab' | 'Backspace' | 'Escape';
+export type PreviewAction =
+  | { action: 'open'; viewport: PreviewViewport }
+  | { action: 'click'; x: number; y: number }
+  | { action: 'type'; text: string }
+  | { action: 'key'; key: PreviewKey }
+  | { action: 'scroll'; deltaY: number; x?: number; y?: number }
+  | { action: 'refresh' | 'close' };
+
+export interface PreviewFrame {
+  sessionId: string;
+  image: string;
+  width: number;
+  height: number;
 }
 
 export interface Report extends Summary {
+  premerge?: PremergeReview;
   revision: number;
   summary: string;
   criteria: string[];

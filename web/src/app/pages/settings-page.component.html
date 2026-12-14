@@ -123,12 +123,48 @@
                 <label><input type="checkbox" name="teamModeEnabled" [(ngModel)]="project.teamModeEnabled" /> Командный режим</label>
                 <small>До двух агентов работают параллельно. Независимое ревью обязательно. Расход токенов может вырасти.</small>
               </div>
+              <div class="field">
+                <label><input type="checkbox" name="premergeAcceptanceEnabled" [(ngModel)]="project.premergeAcceptanceEnabled"
+                  aria-describedby="settings-acceptance-hint" /> Приёмка перед слиянием</label>
+                <small id="settings-acceptance-hint">Независимое AI-ревью станет обязательным. Запрос на слияние останется черновиком до решения человека в разделе «Приёмка».</small>
+              </div>
+              @if (project.premergeAcceptanceEnabled) {
+                <fieldset>
+                  <legend>Предпросмотр для приёмки</legend>
+                  <p class="muted">Укажите каталог статической сборки с index.html и без секретных данных. Сайт откроется без доступа к сети. Для приёмки без сайта оставьте поле пустым.</p>
+                  <div class="settings-fields">
+                    <label class="field">
+                      <span>Каталог предпросмотра</span>
+                      <input pInputText name="previewDir" maxlength="256" placeholder="dist/browser" [(ngModel)]="project.previewDir" />
+                      <small>От корня проекта, без начального /.</small>
+                    </label>
+                    @if (project.previewDir?.trim()) {
+                      <label class="field">
+                        <span>Стартовая страница</span>
+                        <input pInputText name="previewPath" maxlength="256" placeholder="/" [(ngModel)]="project.previewPath" />
+                        <small>Например, /catalog. По умолчанию откроется /.</small>
+                      </label>
+                    }
+                  </div>
+                  @if (project.previewDir?.trim() && !project.buildCommand?.trim()) {
+                    <p role="status">Для предпросмотра нужна команда сборки в дополнительных проверках.</p>
+                    <button pButton type="button" severity="secondary" label="Указать команду сборки" data-testid="preview-build-command"
+                      (click)="checkFields.open = true; buildCommand.focus()"></button>
+                  }
+                </fieldset>
+              }
               <details #checkFields class="settings-disclosure" data-testid="project-optional-checks">
                 <summary>Дополнительные проверки</summary>
                 <div class="settings-disclosure__body">
                   <p class="muted">Оставьте поле пустым, чтобы пропустить проверку.</p>
                   <div class="settings-fields">
-                    <label class="field"><span>Сборка</span><input pInputText name="buildCommand" maxlength="4000" [(ngModel)]="project.buildCommand" /></label>
+                    <label class="field"><span>Сборка</span>
+                      <input #buildCommand pInputText name="buildCommand" maxlength="4000" [(ngModel)]="project.buildCommand"
+                        [required]="!!(project.premergeAcceptanceEnabled && project.previewDir?.trim())" (invalid)="checkFields.open = true" />
+                      @if (project.premergeAcceptanceEnabled && project.previewDir?.trim()) {
+                        <small>Обязательна для предпросмотра.</small>
+                      }
+                    </label>
                     <label class="field"><span>Проверка типов</span><input pInputText name="typeCheckCommand" maxlength="4000" [(ngModel)]="project.typeCheckCommand" /></label>
                     <label class="field"><span>Проверка безопасности</span><input pInputText name="securityScanCommand" maxlength="4000" [(ngModel)]="project.securityScanCommand" /></label>
                     <label class="field"><span>Статический анализ безопасности (SAST)</span><input pInputText name="sastCommand" maxlength="4000" [(ngModel)]="project.sastCommand" /></label>
@@ -229,6 +265,10 @@
               <div>
                 <dt>Командный режим</dt>
                 <dd>{{ item.desired.teamModeEnabled ? 'Включён' : 'Выключен' }}</dd>
+              </div>
+              <div>
+                <dt>Приёмка перед слиянием</dt>
+                <dd>{{ item.desired.premergeAcceptanceEnabled ? (item.desired.previewDir ? 'С предпросмотром' : 'Включена') : 'Выключена' }}</dd>
               </div>
             </dl>
             <div class="project-links">

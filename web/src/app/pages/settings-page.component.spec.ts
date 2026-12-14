@@ -67,6 +67,56 @@ describe('Managed settings UI', () => {
     expect(fixture.nativeElement.querySelector('[data-testid=settings-agents]')).toBeNull();
     fixture.destroy();
   });
+  it('saves a preview independently of visual QA and drops hidden preview settings on disable', async () => {
+    const fixture = TestBed.createComponent(SettingsPageComponent);
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    const desired = { name: 'Портал', baseBranch: 'main', gitlabProjectId: '44', connectionId: 'git',
+      testCommand: 'npm test', lintCommand: 'npm run lint', maxFixAttempts: 2, timeoutSeconds: 60 };
+    const settings: SettingsViewDto = {
+      ...empty, revision: 1,
+      connections: [{ id: 'git', name: 'GitLab', origin: 'https://gitlab.test', revision: 1, credentialConfigured: true }],
+      projects: [{ id: 'site', revision: 1, desired, status: 'draft', enabled: false }],
+    };
+    http.expectOne('/api/settings').flush(settings);
+    const component = fixture.componentInstance;
+    component.startProject(settings.projects[0]);
+    const render = async () => { fixture.detectChanges(); await Promise.resolve(); };
+    const input = (name: string): HTMLInputElement => fixture.nativeElement.querySelector(`input[name="${name}"]`);
+    const fill = (name: string, value: string) => {
+      const field = input(name);
+      field.value = value;
+      field.dispatchEvent(new Event('input'));
+    };
+    await render();
+    expect(input('previewDir')).toBeNull();
+    input('premergeAcceptanceEnabled').click();
+    await render();
+    fill('previewDir', ' dist/site ');
+    await render();
+    expect(input('buildCommand').required).toBeTrue();
+    fixture.nativeElement.querySelector('[data-testid=preview-build-command]').click();
+    expect(input('buildCommand').closest('details')?.open).toBeTrue();
+    fill('buildCommand', 'npm run build');
+    fill('previewPath', ' /docs ');
+    component.saveProject();
+    const save = http.expectOne('/api/settings/projects/site');
+    const enabled = { ...desired, buildCommand: 'npm run build', previewDir: 'dist/site', previewPath: '/docs', premergeAcceptanceEnabled: true };
+    expect(save.request.body.definition).toEqual(enabled);
+    save.flush({ ...settings, revision: 2, projects: [{ ...settings.projects[0], desired: enabled }] });
+    await render();
+    component.startProject(component.visibleProjects()[0]);
+    await render();
+    expect(input('previewPath').value).toBe('/docs');
+    input('premergeAcceptanceEnabled').click();
+    await render();
+    expect(input('buildCommand').required).toBeFalse();
+    component.saveProject();
+    const disable = http.expectOne('/api/settings/projects/site');
+    expect(disable.request.body.definition).toEqual({ ...desired, buildCommand: 'npm run build', premergeAcceptanceEnabled: false });
+    disable.flush({ ...settings, revision: 3 });
+    fixture.destroy();
+  });
   it('keeps the editing revision when another refresh observes a newer version', () => {
     const fixture = TestBed.createComponent(SettingsPageComponent); fixture.detectChanges();
     const http = TestBed.inject(HttpTestingController); http.expectOne('/api/settings').flush(empty);
