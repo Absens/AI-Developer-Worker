@@ -1070,10 +1070,11 @@ export class WorkerOrchestrator {
         imageContext,
       );
       const policy = executionPolicy(this.config, analysisDecision);
-      const teamMode = this.config.teamModeEnabled && !resumeContext;
+      const teamMode = this.config.teamModeEnabled && (!resumeContext || !!this.config.agentProfiles?.length);
       const execution = await this.runCodexStage(issue, "implementation", () => {
         if (teamMode) {
           return runTeamImplementation({
+            profiles: this.config.agentProfiles,
             policy,
             repoPath: this.config.repoPath,
             codex: this.codex,

@@ -1,22 +1,23 @@
 import { expect, it, vi } from "vitest";
+import { withAgentBudget } from "../src/domain/agentBudget.js";
 import type { EngineeringMemory } from "../src/domain/engineeringMemory.js";
 import { parseReview, reviewAndPush, ReviewChangesRequested } from "../src/domain/independentReviewer.js";
-import type { CodexRunner, GitService } from "../src/models/types.js";
+import type { AppConfig, CodexExecution, CodexRunner, GitService } from "../src/models/types.js";
 
 const commit = "a".repeat(40);
 const legacy = { commit, verdict: "approve", summary: "OK", blockers: [], warnings: [] };
 const approved = { ...legacy, checks: Object.fromEntries(
   ["product","architecture","logic","security","qa","ui"].map(k => [k, {status:"passed",reason:"Checked"}]),
 ) };
-const setup = (message = JSON.stringify(approved)) => {
+const setup = (message = JSON.stringify(approved), team: Pick<AppConfig, "teamModeEnabled" | "agentProfiles"> = {}) => {
   const push = vi.fn(async () => {});
   const getHeadSha = vi.fn(async () => commit);
   const record = vi.fn(async () => {});
   const git = { getHeadSha, getCurrentBranch: async () => "feature/test", hasChanges: async () => false,
     getReviewBaseSha: async () => "b".repeat(40), push } as unknown as GitService;
-  const runInitial = vi.fn(async () => ({ process: { exitCode: 0, stdout: "", stderr: "" }, finalMessage: message }));
+  const runInitial = vi.fn(async (): Promise<CodexExecution> => ({ process: { exitCode: 0, stdout: "", stderr: "" }, finalMessage: message }));
   const codex = { runInitial } as unknown as CodexRunner;
-  const run = (enabled = true, memory?: EngineeringMemory) => reviewAndPush({ memory, config: { independentReviewerEnabled: enabled },
+  const run = (enabled = true, memory?: EngineeringMemory) => reviewAndPush({ memory, config: { ...team, independentReviewerEnabled: enabled },
     git, codex, branch: "feature/test", issue: { title: "Test", description: "Test" }, record });
   return { push, run, record, getHeadSha, runInitial };
 };
@@ -138,5 +139,43 @@ it("never authorizes repairs on a checkout that changed during review", async ()
   const stopped = f.run();
   await expect(stopped).rejects.toThrow(/changed/);
   await expect(stopped).rejects.not.toBeInstanceOf(ReviewChangesRequested);
+  expect(f.push).not.toHaveBeenCalled();
+});
+
+it("keeps a custom reviewer read-only and refuses an unmetered approval under a profile cap", async () => {
+  const agentProfiles = [{
+    role: "reviewer" as const, id: "data-review", enabled: true, name: "Analyst", specialty: "Data quality",
+    model: "review-model", budget: 100, instructions: "Check migrations", writePaths: [],
+  }];
+  const f = setup(undefined, { teamModeEnabled: true, agentProfiles });
+  await expect(f.run(false)).rejects.toThrow(/complete token usage/);
+  expect(f.runInitial).toHaveBeenCalledWith(expect.stringContaining("Check migrations"), undefined,
+    expect.objectContaining({ sandbox: "read-only", model: "review-model",
+      outputSchema: expect.objectContaining({ required: expect.arrayContaining(["checks", "commit"]) }) }));
+  expect(f.push).not.toHaveBeenCalled();
+  expect(f.record).not.toHaveBeenCalled();
+
+  const single = setup(undefined, { teamModeEnabled: false, agentProfiles });
+  await single.run();
+  expect(single.runInitial).toHaveBeenCalledWith(expect.not.stringContaining("Check migrations"), undefined,
+    expect.objectContaining({ agent: "reviewer", sandbox: "read-only" }));
+});
+
+it("charges rejected verdicts before accepting a follow-up review in the same execution", async () => {
+  const f = setup(undefined, { teamModeEnabled: true, agentProfiles: [{
+    role: "reviewer", id: "review", enabled: true, name: "Review", specialty: "Quality",
+    instructions: "", budget: 10, writePaths: [],
+  }] });
+  const result = { process: { exitCode: 0, stdout: "", stderr: "" }, usage: { input: 5, cachedInput: 2, output: 1 } };
+  f.runInitial.mockResolvedValueOnce({ ...result, finalMessage: JSON.stringify({
+    ...approved, verdict: "request_changes", blockers: ["Check the empty case"],
+  }) }).mockResolvedValueOnce({ ...result, finalMessage: JSON.stringify(approved) });
+  await withAgentBudget(undefined, async () => {}, async () => {
+    await expect(f.run()).rejects.toBeInstanceOf(ReviewChangesRequested);
+    await expect(f.run()).rejects.toThrow(/exceeded.*12\/10/);
+    await expect(f.run()).rejects.toThrow(/exhausted/);
+  });
+  expect(f.runInitial).toHaveBeenCalledTimes(2);
+  expect(f.record).toHaveBeenCalledTimes(1);
   expect(f.push).not.toHaveBeenCalled();
 });

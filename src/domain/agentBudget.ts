@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { AppConfig, CodexExecution, TaskAnalysisDecision, TokenUsage } from "../models/types.js";
 import { PermanentTaskError } from "../utils/errors.js";
+import { withAgentLedger } from "./agentExecution.js";
 
 export interface AgentRun {
   agent: string;
@@ -25,7 +26,7 @@ const current = new AsyncLocalStorage<Budget>();
 const stage = new AsyncLocalStorage<string>();
 
 export function withAgentBudget<T>(limit: number | undefined, record: Budget["record"], run: () => Promise<T>, started?: Budget["started"]): Promise<T> {
-  return current.run({ limit, record, started, total: 0, incomplete: false }, run);
+  return current.run({ limit, record, started, total: 0, incomplete: false }, () => withAgentLedger(run));
 }
 
 export function withAgentStage<T>(name: string, run: () => Promise<T>): Promise<T> {
