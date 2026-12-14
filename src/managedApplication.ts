@@ -50,6 +50,9 @@ const managedProfile = (id: string, active: ActiveProject, repoPath: string): Re
     tokenBudget: definition.tokenBudget,
     teamModeEnabled: definition.teamModeEnabled,
     agentProfiles: definition.agentProfiles,
+    premergeAcceptanceEnabled: definition.premergeAcceptanceEnabled,
+    previewDir: definition.previewDir,
+    previewPath: definition.previewPath,
     visualQaDir: definition.visualQaDir,
     visualQaPath: definition.visualQaPath,
     qaScenariosEnabled: definition.qaScenariosEnabled,
@@ -105,7 +108,13 @@ export const buildManagedApplication = async (env: NodeJS.ProcessEnv = process.e
   const profiles: RepositoryProfile[] = [];
   const observability = createObservabilityService(fleet.observability, logger, profiles, tracker, undefined, undefined, settings,
     () => agents.fleet.memory?.enabled ? new FileMemoryStore(agents.fleet.memory, logger) : undefined,
-    workspaceRuntime(() => agents.fleet, profiles, logger));
+    workspaceRuntime(() => agents.fleet, profiles, logger),
+    async (repository, iid) => {
+      const snapshot = await settings.executionSnapshot(repository);
+      if (!snapshot) return null;
+      const { config } = buildManagedProjectRuntimeConfig(agents.fleet, workspace.pathFor(repository), snapshot);
+      return new GitLabApiClient(config, logger).getMergeRequest(iid);
+    });
   const managerStore = new PostgresProjectManagerStore(pool);
   const agents = new ManagedAgentsController({
     fleet, profiles, settings, root: bootstrap.workspaceRoot,
