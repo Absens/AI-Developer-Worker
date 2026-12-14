@@ -98,6 +98,10 @@ it("validates, stores and applies optional project checks through the settings A
   expect((await f.store.read()).revision).toBe(expectedRevision);
 
   const options = {
+    premergeAcceptanceEnabled: true,
+    buildCommand: "npm run build",
+    previewDir: "dist/site",
+    previewPath: "/checkout",
     securityScanCommand: "scan",
     sastCommand: "sast",
     coverageCommand: "coverage",

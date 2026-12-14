@@ -77,6 +77,10 @@ it("pins configuration for resume/review, while fresh tasks get a newer revision
   const document = await f.store.read();
   const newSettings = {
     tokenBudget: 10_000,
+    premergeAcceptanceEnabled: true,
+    buildCommand: "npm run build",
+    previewDir: "dist/site",
+    previewPath: "/checkout",
     agentProfiles: [{ id: "qa", role: "qa", name: "QA", enabled: true, specialty: "Smoke",
       instructions: "Проверяй ошибки.\nДобавляй тесты.", budget: 700, writePaths: ["tests/"] }],
     securityScanCommand: "scan",
@@ -97,6 +101,7 @@ it("pins configuration for resume/review, while fresh tasks get a newer revision
   expect(resumed.active.definition.testCommand).toBe("test");
   expect(resumed.active.revision).toBe(1);
   expect(resumed.active.definition).not.toHaveProperty("coverageCommand");
+  expect(resumed.active.definition).not.toHaveProperty("premergeAcceptanceEnabled");
   expect(resumed.active.definition).not.toHaveProperty("maxReviewFixAttempts");
   expect(JSON.stringify((await tracker.getTask(task.id)).events)).not.toContain("secret-test-token");
   const fresh = await tracker.createTask({ title: "Fresh task", description: "New config", createdBy: { owner: "human", id: "admin" } });
@@ -116,10 +121,12 @@ it("pins configuration for resume/review, while fresh tasks get a newer revision
   const applied = await f.store.read();
   await f.service.saveProject(f.id, {
     ...applied.projects[0]!.desired, agentProfiles: [], tokenBudget: 20_000, coverageCommand: "new-coverage", minCoveragePercent: 80, maxReviewFixAttempts: 3,
+    premergeAcceptanceEnabled: false, previewDir: "", previewPath: "",
   }, applied.revision, "admin");
   await f.service.applyPending(f.id);
   const latest = (await f.service.executionSnapshot(f.id))!;
   expect(latest.active.definition.minCoveragePercent).toBe(80);
+  expect(latest.active.definition.previewDir).toBeUndefined();
   await expect(pinManagedTaskConfiguration(tracker, oldTask, latest, "worker")).rejects.toThrow("redacted budget");
   const resumedFresh = await pinManagedTaskConfiguration(tracker, await tracker.getTask(fresh.id), latest, "worker");
   expect(resumedFresh.active.revision).toBe(2);

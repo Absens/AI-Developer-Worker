@@ -31,11 +31,12 @@ export const validateDefinition = (input: unknown): ProjectDefinition => {
   const body = object(input);
   const optionalStrings = [
     "buildCommand", "typeCheckCommand", "securityScanCommand", "sastCommand", "coverageCommand",
-    "coverageReportFile", "visualRegressionCommand", "visualQaDir", "visualQaPath", "model", "economyModel",
+    "coverageReportFile", "visualRegressionCommand", "visualQaDir", "visualQaPath", "previewDir", "previewPath", "model", "economyModel",
   ] as const;
   const fields = [
     "name", "connectionId", "gitlabProjectId", "baseBranch", "testCommand", "lintCommand",
-    "timeoutSeconds", "maxFixAttempts", "maxReviewFixAttempts", "minCoveragePercent", "tokenBudget", "teamModeEnabled", "agentProfiles", "qaScenariosEnabled", ...optionalStrings,
+    "timeoutSeconds", "maxFixAttempts", "maxReviewFixAttempts", "minCoveragePercent", "tokenBudget", "teamModeEnabled",
+    "agentProfiles", "qaScenariosEnabled", "premergeAcceptanceEnabled", ...optionalStrings,
   ];
   if (Object.keys(body).some(key => !fields.includes(key))) throw new SettingsError(400, "Неизвестные поля настроек проекта.");
   const baseBranch = string(body.baseBranch, "baseBranch");
@@ -81,6 +82,18 @@ export const validateDefinition = (input: unknown): ProjectDefinition => {
   }
   if (!validVisualQaSettings(result)) {
     throw new SettingsError(400, "Visual QA требует относительный каталог сборки и путь страницы от корня сайта через /.");
+  }
+  if (body.premergeAcceptanceEnabled !== undefined) {
+    if (typeof body.premergeAcceptanceEnabled !== "boolean") {
+      throw new SettingsError(400, "Проверьте флаг приёмки перед слиянием.");
+    }
+    result.premergeAcceptanceEnabled = body.premergeAcceptanceEnabled;
+  }
+  if (!validVisualQaSettings({ visualQaDir: result.previewDir, visualQaPath: result.previewPath })) {
+    throw new SettingsError(400, "Для предпросмотра укажите каталог сборки относительно корня проекта и путь страницы, начинающийся с /.");
+  }
+  if (result.previewDir && (!result.premergeAcceptanceEnabled || !result.buildCommand)) {
+    throw new SettingsError(400, "Для предпросмотра включите приёмку перед слиянием и укажите команду сборки.");
   }
   const minCoverage = body.minCoveragePercent;
   if (minCoverage !== undefined && minCoverage !== null) {

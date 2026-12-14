@@ -574,6 +574,9 @@ export interface AppConfig {
   minCoveragePercent?: number;
   coverageReportFile?: string;
   coverageReportWorkspaceOnly?: boolean;
+  premergeAcceptanceEnabled?: boolean;
+  previewDir?: string;
+  previewPath?: string;
   visualQaDir?: string;
   visualQaPath?: string;
   economyModel?: string;
@@ -676,6 +679,9 @@ export interface RepositoryProfile {
   coverageCommand?: string;
   minCoveragePercent?: number;
   coverageReportFile?: string;
+  premergeAcceptanceEnabled?: boolean;
+  previewDir?: string;
+  previewPath?: string;
   visualQaDir?: string;
   visualQaPath?: string;
   economyModel?: string;
@@ -954,6 +960,7 @@ export type MergeRequestState = "opened" | "merged" | "closed" | (string & {});
 
 export interface MergeRequestInfo {
   sourceSha?: string;
+  draft?: boolean;
   id: number;
   iid: number;
   url: string;
@@ -1032,6 +1039,8 @@ export interface GitService {
   getDiffFromBase(): Promise<string>;
   getChangedFilesFromBase(): Promise<string[]>;
   getHeadSha(): Promise<string>;
+  getValidationTree?(): Promise<string>;
+  getHeadTree?(expectedCommit?: string): Promise<string>;
   commit(message: string): Promise<void>;
   getReviewBaseSha?(): Promise<string>;
   push(branch: string, reviewedCommit?: string): Promise<void>;
@@ -1045,6 +1054,7 @@ export interface GitLabService {
     sourceBranch: string,
   ): Promise<MergeRequestInfo | null>;
   getMergeRequest(iid: number): Promise<MergeRequestInfo | null>;
+  setMergeRequestDraft?(iid: number, draft: boolean, expectedSha: string): Promise<MergeRequestInfo>;
   getMergeRequestDiscussions(iid: number): Promise<MergeRequestDiscussion[]>;
   replyToDiscussion(iid: number, discussionId: string, body: string): Promise<void>;
   getCurrentUser(): Promise<{ username: string }>;

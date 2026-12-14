@@ -144,6 +144,30 @@ it("saves disabled projects, then prepares and activates the requested revision"
   expect(f.workspace.prepare).toHaveBeenCalledTimes(1);
 });
 
+it("saves and activates premerge settings with an optional static preview and no visual QA", async () => {
+  const f = fixture();
+  const project = await createProject(f);
+  const settings = { premergeAcceptanceEnabled: true, buildCommand: "npm run build", previewDir: "dist/site", previewPath: "/docs" };
+  await f.service.saveProject(project.id, { ...project.desired, ...settings, previewDir: " dist/site " }, 2, "admin");
+  await f.service.setEnabled(project.id, true, 3, "admin");
+  await f.service.applyPending(project.id);
+  const saved = (await f.service.view()).projects[0]!;
+  expect(saved.desired).toEqual({ ...project.desired, ...settings });
+  expect(saved.active?.definition).toEqual(saved.desired);
+  expect(validateDefinition({ ...definition, premergeAcceptanceEnabled: true }).previewDir).toBeUndefined();
+});
+
+it.each([
+  { premergeAcceptanceEnabled: "false" }, { premergeAcceptanceEnabled: false }, { buildCommand: "  " },
+  { previewDir: "" }, { previewDir: "../private" }, { previewDir: "/tmp/site" }, { previewDir: "dist\\site" },
+  { previewDir: "a".repeat(257) }, { previewPath: "https://other.test" }, { previewPath: "//other.test" },
+  { previewPath: "/%2e%2e" }, { previewPath: "/a/../b" }, { previewPath: "docs" },
+])("rejects unsafe or incomplete managed preview settings %j", override => {
+  expect(() => validateDefinition({
+    ...definition, premergeAcceptanceEnabled: true, buildCommand: "build", previewDir: "dist", previewPath: "/", ...override,
+  })).toThrow(/приёмки|предпросмотра/);
+});
+
 it("does not replace the last active revision when preparation fails", async () => {
   const f = fixture(); const p = await createProject(f);
   await f.service.setEnabled(p.id, true, 2, "admin"); await f.service.applyPending(p.id);
