@@ -368,6 +368,10 @@
                 <a pButton routerLink="/new" [queryParams]="{ project: item.id }" label="Создать задачу"
                   icon="pi pi-plus" data-testid="create-for-project"></a>
               }
+              @if (!editing() && !busy()) {
+                <a class="settings-project-queue" routerLink="/agents" [queryParams]="{ project: item.id }"
+                  data-testid="settings-agents">Конструктор агентов</a>
+              }
               <button #editProjectButton pButton type="button" label="Изменить" severity="secondary"
                 (click)="startProject(item, editProjectButton)" [disabled]="busy() || editing()"></button>
               @if (!item.enabled || item.status === 'error') {
