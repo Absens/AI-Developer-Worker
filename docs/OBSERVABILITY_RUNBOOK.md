@@ -1,10 +1,10 @@
 # Наблюдаемость, API, метрики и уведомления
 
-Воркер может запускать локальный HTTP-сервер для liveness/readiness, Prometheus-метрик, событий и человеческого API/Angular UI. По умолчанию observability **выключена**. Не публикуйте служебный интерфейс в Интернет без проверенной авторизации и reverse proxy.
+Воркер запускает общий HTTP-сервер, если включены `OBSERVABILITY_ENABLED` или `TASK_TRACKER_UI_ENABLED`. В режиме env/fleet по умолчанию оба флага выключены. Для работы с задачами см. [руководство по веб-консоли](CONSOLE_GUIDE.md). Ниже описаны запуск, доступ и диагностика.
 
 ## Быстрое включение
 
-Для локального запуска начните с loopback-интерфейса:
+Для локальной проверки привяжите сервер к loopback-интерфейсу.
 
 ```env
 OBSERVABILITY_ENABLED=true
@@ -20,19 +20,19 @@ curl http://localhost:9464/readyz
 curl http://localhost:9464/metrics
 ```
 
-При `WORKER_PREFLIGHT_ONLY=true` сервер не запускается; при `WORKER_RUN_ONCE=true` доступен лишь в течение одного цикла.
+При `WORKER_PREFLIGHT_ONLY=true` сервер не запускается. При `WORKER_RUN_ONCE=true` он доступен лишь в течение одного цикла.
 
 ## HTTP endpoints
 
 | Endpoint | Для чего |
 | --- | --- |
-| `/healthz` | Быстрая проверка «процесс жив»; без запросов в Tracker/GitLab/Codex |
-| `/readyz` | Готовность: возвращает `503` до завершения проверок или при shutdown |
+| `/healthz` | Быстрая проверка процесса без запросов в Tracker, GitLab или Codex |
+| `/readyz` | Возвращает `503` и поле `reason`, пока воркер не готов или останавливается |
 | `/metrics` | Метрики Prometheus при `METRICS_ENABLED=true` |
 | `/tasks` | Angular-консоль (при включении UI и наличии собранных assets) |
-| `/api` | JSON API для human workflow; требует авторизации |
+| `/api/session` | Текущая сессия, роль, права и пути API и консоли |
 
-Неизвестные пути возвращают `404`, неподдерживаемые HTTP-методы — `405`.
+Проверки состояния и метрики доступны без авторизации даже при включении сервера только ради консоли. Ограничьте доступ на уровне сети или прокси. Для проверки используйте `GET`. Путь `/api` — общий префикс маршрутов, для диагностики запрашивайте `/api/session`.
 
 ## Основная конфигурация
 
@@ -49,22 +49,47 @@ HEALTH_PATH=/healthz
 READY_PATH=/readyz
 ```
 
-Консоль и API:
+Для локальной консоли с внутренним трекером соберите интерфейс (`npm run web:build`) и задайте параметры ниже. Режим `localhost` даёт локальному пользователю права администратора. Используйте его только на изолированной машине без внешнего прокси.
 
 ```env
-TASK_TRACKER_UI_ENABLED=false
+TASK_TRACKER_PROVIDER=internal
+LOCK_BACKEND=none
+TASK_TRACKER_UI_ENABLED=true
+TASK_TRACKER_UI_BIND_HOST=127.0.0.1
+TASK_TRACKER_UI_PORT=9464
 TASK_TRACKER_UI_PATH=/tasks
 TASK_TRACKER_UI_API_PATH=/api
 TASK_TRACKER_UI_ASSET_PATH=/tasks/assets
 TASK_TRACKER_UI_STATIC_DIR=web/dist/task-tracker-console/browser
-TASK_TRACKER_HUMAN_AUTH_MODE=trusted_proxy
-TASK_TRACKER_TRUSTED_USER_HEADER=x-task-tracker-user
-TASK_TRACKER_TRUSTED_ROLE_HEADER=x-task-tracker-role
-TASK_TRACKER_AGENT_TOKEN=
-TASK_TRACKER_SYSTEM_TOKEN=
+TASK_TRACKER_HUMAN_AUTH_MODE=localhost
 ```
 
-Для `TASK_TRACKER_PROVIDER=internal` путь `/tasks` обслуживается из Angular bundle. Если assets отсутствуют, UI отдаёт `503`, но JSON API продолжает работать. `index.html` и SPA fallback не кэшируются, versioned JS/CSS получают immutable caching; отсутствующие assets возвращают `404`.
+`TASK_TRACKER_UI_BIND_HOST` и `TASK_TRACKER_UI_PORT` имеют приоритет над `OBSERVABILITY_HOST` и `OBSERVABILITY_PORT` для всего сервера. После запуска проверьте `GET /api/session`, затем откройте `/tasks`.
+
+- Если `TASK_TRACKER_UI_STATIC_DIR` не задан, API может работать отдельно, а `/tasks` вернёт `503`. Это подходит для локального запуска Angular через `npm run web:dev`.
+- Если путь задан, сервер проверяет каталог и файл `index.html` **до открытия порта**. При ошибке ищите в журнале `Angular static bundle is not available`. По умолчанию запуск прерывается. При `OBSERVABILITY_STRICT_STARTUP=false` воркер может продолжить работу без HTTP, если ему не нужен Telegram webhook.
+- При изменении путей проверьте сборку и маршруты прокси. Первый запрос Angular всегда идёт на `/api/session`, затем клиент читает `apiPath` из ответа. Отсутствующий статический файл возвращает `404`.
+
+### Авторизация и права
+
+Режим задаёт `TASK_TRACKER_HUMAN_AUTH_MODE`. Для env/fleet при привязке UI к внешнему интерфейсу предварительная проверка запрещает режим `localhost` и требует оба токена, `TASK_TRACKER_SYSTEM_TOKEN` и `TASK_TRACKER_AGENT_TOKEN`. Для Managed см. [ограничения развёртывания](MANAGED_SETTINGS.md#bootstrap-параметры-и-безопасность).
+
+| Режим | Как определяется доступ |
+| --- | --- |
+| `trusted_proxy` (по умолчанию) | Прокси передаёт пользователя и роль в `x-task-tracker-user` и `x-task-tracker-role`. Имена меняются через `TASK_TRACKER_TRUSTED_USER_HEADER` и `TASK_TRACKER_TRUSTED_ROLE_HEADER`. Отсутствующая или неизвестная роль даёт `viewer`. Без пользователя локальное подключение получает только просмотр |
+| `bearer` | Нужен действующий `Authorization: Bearer …`. Администратор может ввести системный токен в форме входа. Токен хранится в памяти вкладки до выхода или перезагрузки |
+| `localhost` | Без заголовков пользователя прямое подключение с loopback получает `admin`. Сервер видит адрес непосредственного подключения, в том числе локального прокси |
+
+Настроенные токены проверяются **до** заголовков пользователя во всех режимах. `TASK_TRACKER_SYSTEM_TOKEN` даёт права администратора, `TASK_TRACKER_AGENT_TOKEN` — оператора без права приёмки и возврата на доработку. Используйте разные секреты. Перед проксированием удаляйте недоверенные `Authorization`, заголовки пользователя и роли, включая резервные `x-forwarded-user`, `x-auth-request-user`, `x-remote-user`, `x-forwarded-role`, `x-auth-request-role`. Исключите прямой доступ к серверу в обход прокси.
+
+| Минимальная роль | Доступные действия при включённых функциях |
+| --- | --- |
+| `viewer` | Просмотр задач, предложений, целей, отчётов о качестве и операций |
+| `developer` | Создание и редактирование задач, ответ на вопросы, отправка в очередь, отмена, согласование целей и предложений, приёмка |
+| `operator` | Пауза, повтор и восстановление задач, управление исполнением, запуск анализа проекта и подготовка предложений |
+| `admin` | Управление памятью, обсуждения, настройки Managed и конструктор агентов |
+
+Сверяйте `role`, `user.service` и `capabilities` в ответе `GET /api/session`. При `401` проверьте вход и передаваемые учётные данные. При `403` проверьте роль, источник запроса и передачу `Host` через прокси. Для изменений настроек, решений по качеству и команд центра управления передавайте JSON с того же сайта.
 
 ### Навигация и поиск
 
@@ -83,9 +108,20 @@ TASK_TRACKER_SYSTEM_TOKEN=
 
 ### API очереди
 
-Интерфейс очереди передаёт `search` и фильтры в `GET /api/tasks`. Для следующей страницы передайте полученный `nextCursor` как `cursor` с теми же фильтрами. `GET /api/repository-directory` предоставляет имена и пути для отображения, включая проекты на паузе. `GET /api/project-catalog` используется для выбора проекта при создании задачи.
+| Запрос | Что проверить |
+| --- | --- |
+| `GET /api/tasks` | Поиск `search` до 200 символов. Фильтры `repository`, `queue`, `priority`, `worker`, `tag`. Параметр `status` можно повторять. По умолчанию 100 записей, максимум 500. Для следующей страницы передайте `nextCursor` как `cursor` с теми же фильтрами |
+| `GET /api/repository-directory` | Справочник репозиториев для отображения, включая проекты на паузе. Для фильтра `repository` используйте `id` |
+| `GET /api/project-catalog` | Проекты Managed, доступные для создания задач. Если `managed=false`, пустой список ожидаем |
+| `GET /api/tasks/<id>`, `GET /api/tasks/<id>/events` | Текущее состояние и история конкретной задачи |
+| `GET /api/operations` | Состояние очередей, исполнителей и аренд. Сводка учитывает до 500 задач, фильтр проекта — `repository` |
+| `GET /api/project-goals`, `GET /api/proposals` | Фильтр проекта здесь называется `repositoryName`. Для предложений доступен также `supervisorStatus` |
 
-При редактировании черновика консоль передаёт `expectedStatus=new` и `expectedRevisionNumber` в `POST /api/tasks/<id>/revisions`. Для ручной приёмки доступен `POST /api/tasks/<id>/commands/accept-result` с `expectedStatus=human_testing`, номером проверенной ревизии `expectedRevisionNumber` и текстом `reason`. Ответ `409` означает, что перед повтором надо сверить актуальный статус и критерии приёмки.
+С роли `developer` можно создать задачу через `POST /api/tasks`. Для системного источника и пакетного `POST /api/tasks:bulk-create` нужен системный токен. При создании с этим токеном передавайте уникальный `idempotencyKey` для каждой задачи. Консоль формирует его автоматически. При повторе запроса используйте тот же ключ и источник. Сервер вернёт существующую задачу. Пакет обрабатывается последовательно, при ошибке предыдущие задачи могут уже существовать.
+
+При редактировании черновика консоль передаёт `expectedStatus=new` и `expectedRevisionNumber` в `POST /api/tasks/<id>/revisions`. Для ручной приёмки из карточки доступен `POST /api/tasks/<id>/commands/accept-result` с `expectedStatus=human_testing`, номером проверенной ревизии `expectedRevisionNumber` и текстом `reason`.
+
+В [отчёте о качестве](#ai-quality-center) используются `GET /api/quality/<id>` и `POST /api/quality/<id>/accept` или `POST /api/quality/<id>/rework`. Для обоих решений нужны `expectedRevisionNumber`, `expectedUpdatedAt` из проверенного отчёта и непустой `reason` до 4000 символов. При `409` заново откройте задачу и сверьте статус, ревизию и блокирующие замечания перед повтором.
 
 ### Локальная разработка
 
@@ -94,7 +130,7 @@ npm --prefix web ci
 npm run web:dev
 ```
 
-Angular dev server: `http://127.0.0.1:4200/tasks`, прокси `/api` → backend `http://127.0.0.1:9464`. Production-сборка:
+Откройте `http://127.0.0.1:4200/tasks`. Angular проксирует `/api` на `http://127.0.0.1:9464`. Для проверки и сборки выполните следующие команды.
 
 ```bash
 npm run web:typecheck
@@ -104,8 +140,6 @@ npm run web:e2e
 ```
 
 Docker-образ собирает Angular и задаёт `TASK_TRACKER_UI_STATIC_DIR=/workspace/web/dist/task-tracker-console/browser`.
-
-**Авторизация:** Angular не сохраняет bearer tokens. Для локальной отладки допустим ограниченный localhost mode; для удалённого доступа — защищённый reverse proxy, который удаляет входящие от клиента служебные заголовки и самостоятельно добавляет проверенные идентификатор/роль, либо подставляет разрешённый `Authorization`. Роль, показанная в UI, **не заменяет backend access control**. Не допускайте прямого доступа к HTTP API с поддельными `x-task-tracker-*` заголовками.
 
 ## События
 
@@ -135,7 +169,7 @@ ALERT_VALIDATION_FAILURE_WINDOW_SECONDS=3600
 ALERT_VALIDATION_FAILURE_THRESHOLD=3
 ```
 
-Доступные каналы: `webhook`, `slack` (`SLACK_WEBHOOK_URL`), `telegram` (`TELEGRAM_BOT_TOKEN` и `TELEGRAM_CHAT_ID`). Канал однонаправленных alerts **отличается** от Telegram Assistant, которому нужен отдельный `TELEGRAM_ASSISTANT_BOT_TOKEN` и права на операции с задачами.
+Для уведомлений доступны `webhook`, `slack` (`SLACK_WEBHOOK_URL`) и `telegram` (`TELEGRAM_BOT_TOKEN` и `TELEGRAM_CHAT_ID`). Интерактивному [Telegram Assistant](TELEGRAM_TASK_INTAKE.md) нужен отдельный `TELEGRAM_ASSISTANT_BOT_TOKEN` и права на операции с задачами.
 
 ## Fleet YAML
 
@@ -164,7 +198,7 @@ alerts:
 
 ## Prometheus
 
-Пример scrape:
+Пример опроса двух воркеров в частной сети.
 
 ```yaml
 scrape_configs:
@@ -173,28 +207,28 @@ scrape_configs:
       - targets: [worker-1:9464, worker-2:9464]
 ```
 
-Полезные метрики:
+Основные метрики сгруппированы по назначению.
 
-- `ai_developer_worker_state`, `ai_developer_active_task`, `ai_developer_tasks_total`;
-- `ai_developer_task_duration_seconds_bucket`, `ai_developer_codex_duration_seconds_bucket`;
-- `ai_developer_validation_gate_failures_total`, `ai_developer_queue_depth`, `ai_developer_alerts_total`;
-- `ai_developer_task_tracker_queue_depth`, `ai_developer_task_tracker_claim_latency_seconds_bucket`;
-- `ai_developer_task_tracker_lease_conflicts_total`, `ai_developer_task_tracker_sync_lag_seconds`;
+- `ai_developer_worker_state`, `ai_developer_active_task`, `ai_developer_tasks_total`.
+- `ai_developer_task_duration_seconds_bucket`, `ai_developer_codex_duration_seconds_bucket`.
+- `ai_developer_validation_gate_failures_total`, `ai_developer_queue_depth`, `ai_developer_alerts_total`.
+- `ai_developer_task_tracker_queue_depth`, `ai_developer_task_tracker_claim_latency_seconds_bucket`.
+- `ai_developer_task_tracker_lease_conflicts_total`, `ai_developer_task_tracker_sync_lag_seconds`.
 - `ai_developer_task_tracker_cleanup_deleted_total`, `ai_developer_task_tracker_proposals`.
 
-Telegram-метрики (без текста сообщений и ключей задач в labels): `telegram_updates_received_total`, `telegram_updates_processed_total{outcome}`, `telegram_messages_sent_total{outcome}`, `telegram_intents_total{intent,outcome}`, `telegram_codex_turns_total{intent,outcome}`, `telegram_pending_actions_total{state}`, `telegram_rate_limited_total{direction}`, `telegram_processing_duration_seconds{intent}`, `telegram_queued_messages_total{outcome}`, `telegram_notification_delivery_total{outcome}` и `telegram_polling_lease_skipped_total`.
+Для Telegram доступны `telegram_updates_received_total`, `telegram_updates_processed_total{outcome}`, `telegram_messages_sent_total{outcome}`, `telegram_intents_total{intent,outcome}`, `telegram_codex_turns_total{intent,outcome}`, `telegram_pending_actions_total{state}`, `telegram_rate_limited_total{direction}`, `telegram_processing_duration_seconds{intent}`, `telegram_queued_messages_total{outcome}`, `telegram_notification_delivery_total{outcome}` и `telegram_polling_lease_skipped_total`.
 
-Для здоровья Bot API следите за `telegram_updates_processed_total{outcome="failure"}` и `telegram_rate_limited_total`; для зависших подтверждений — `telegram_pending_actions_total{state="pending"}`. `direction="inbound"` относится к getUpdates/webhook и пользовательским лимитам, `outbound` — к sendMessage/callback retry-after.
+Для здоровья Bot API следите за `telegram_updates_processed_total{outcome="failure"}` и `telegram_rate_limited_total`. Для зависших подтверждений проверяйте `telegram_pending_actions_total{state="pending"}`. `direction="inbound"` относится к getUpdates/webhook и пользовательским лимитам, `outbound` — к sendMessage/callback retry-after.
 
 Не добавляйте в метрики/labels имена задач, команды, локальные пути, тексты логов и секреты.
 
 ## Docker и проверки доступности
 
-Пример Compose-фрагмента:
+В Compose публикуйте порт на loopback-интерфейсе хоста.
 
 ```yaml
 ports:
-  - "9464:9464"
+  - "127.0.0.1:9464:9464"
 environment:
   OBSERVABILITY_ENABLED: "true"
   OBSERVABILITY_HOST: "0.0.0.0"
@@ -202,18 +236,16 @@ environment:
   METRICS_ENABLED: "true"
 ```
 
-Для Kubernetes liveness: `GET /healthz`; readiness: `GET /readyz` на порту `9464`.
+В Kubernetes используйте `GET /healthz` для liveness и `GET /readyz` для readiness на порту `9464`.
 
 ## Telegram Assistant: эксплуатация и безопасность
 
-Preflight проверяет `TELEGRAM_ASSISTANT_ENABLED`, token, совместимость с internal tracker, HTTPS base URL для webhook и доступность route. Предупреждает об пустых allowlists, отсутствии ролей записи, `groupMode=all_messages`, небезопасном Business/Profile auto-reply и неправильной конфигурации Q&A.
+Начните с [настройки доступа и проверки команд](TELEGRAM_TASK_INTAKE.md). В режиме env/fleet предварительная проверка сверяет наличие токена, внутреннего трекера для создания задач и конфигурацию webhook. Доступность публичного маршрута проверьте отдельно.
 
-- Chat/user allowlist разрешает чтение, действия на запись требуют отдельных developer/operator/admin user IDs и подтверждения.
-- Ссылки на сообщения, pending actions и subscriptions хранятся в течение `TELEGRAM_CONVERSATION_RETENTION_DAYS` и очищаются по расписанию.
-- Доступ к внутренним данным из Business chats возможен только при согласии владельца, `can_reply`, правилах чтения и Q&A.
-- `TELEGRAM_PROFILE_AUTOMATION_REQUIRE_OWNER_APPROVAL=true` — рекомендуемая политика для реального окружения.
-- `TELEGRAM_DIGITAL_TWIN_*` создаёт долговременные Codex-сессии; заранее определите согласие, persona version, reset policy, параметры шифрования и `TELEGRAM_DIGITAL_TWIN_REDACTED_RETENTION_DAYS` / `TELEGRAM_DIGITAL_TWIN_FULL_TEXT_RETENTION_DAYS`.
-- События задач (`ready`, `claimed`, `awaiting_human`, MR, failed, done) возвращаются подписчикам без сырых логов. Ответ в активном Telegram prompt соотносится с конкретным вопросом задачи и при необходимости требует `TELEGRAM_CONFIRM_WRITE_ACTIONS=true`.
+- В режиме `polling` при запуске бот отключает прежний webhook. Используйте отдельного бота. Для нескольких воркеров нужны общее хранилище и согласованные настройки.
+- В режиме `webhook` задайте публичный HTTPS-адрес `OBSERVABILITY_BASE_URL`, `TELEGRAM_WEBHOOK_PATH` и `TELEGRAM_WEBHOOK_SECRET_TOKEN`. Откройте снаружи только нужный путь. Прокси должен передавать `POST` и заголовок `X-Telegram-Bot-Api-Secret-Token`. При неверном секрете сервер возвращает `401`, при некорректном обновлении — `400`, при превышении лимита тела — `413`.
+- Если бот молчит, проверьте режим групп, разрешённые ID и возраст сообщения. По умолчанию входящие сообщения старше 300 секунд пропускаются. Для обычных чатов действует `TELEGRAM_MAX_INBOUND_MESSAGE_AGE_SECONDS`, для Business — `TELEGRAM_PROFILE_AUTOMATION_MAX_MESSAGE_AGE_SECONDS`.
+- `TELEGRAM_CONVERSATION_RETENTION_DAYS` (по умолчанию 14 дней) задаёт срок для ссылок на сообщения, черновиков и подтверждений. Привязка входящего ответа к вопросу из уведомления действует до семи дней. Подписки на задачи снимаются отдельно. Для аудита Digital Twin предусмотрены `TELEGRAM_DIGITAL_TWIN_REDACTED_RETENTION_DAYS` и `TELEGRAM_DIGITAL_TWIN_FULL_TEXT_RETENTION_DAYS`.
 
 ### Диагностика ежедневной сводки
 
@@ -221,17 +253,19 @@ Preflight проверяет `TELEGRAM_ASSISTANT_ENABLED`, token, совмест
 
 При ошибке отправки в журнале появляется `Daily CTO report failed`. Воркер повторит попытку в следующую минуту, сохранив текст в памяти на текущий день. Если Telegram принял сообщение и запись даты прервалась, работающий процесс повторяет запись. При сбое процесса в этот момент или потере подтверждения Telegram возможен дубль.
 
-Документация Telegram Bot API: [getUpdates](https://core.telegram.org/bots/api#getupdates), [setWebhook](https://core.telegram.org/bots/api#setwebhook), [sendMessage](https://core.telegram.org/bots/api#sendmessage), [answerCallbackQuery](https://core.telegram.org/bots/api#answercallbackquery), [privacy mode](https://core.telegram.org/bots/features#privacy-mode), [Business users](https://core.telegram.org/bots/features#business-users).
+См. документацию Telegram Bot API по методам [getUpdates](https://core.telegram.org/bots/api#getupdates), [setWebhook](https://core.telegram.org/bots/api#setwebhook), [sendMessage](https://core.telegram.org/bots/api#sendmessage), [answerCallbackQuery](https://core.telegram.org/bots/api#answercallbackquery), [privacy mode](https://core.telegram.org/bots/features#privacy-mode), [Business users](https://core.telegram.org/bots/features#business-users).
 
 ## Отключение
+
+В режиме env/fleet для полного отключения HTTP-сервера выключите оба флага. Если Telegram принимает обновления через webhook, сначала переведите его на polling, убрав параметры webhook, или отключите бота.
 
 ```env
 ALERTS_ENABLED=false
 OBSERVABILITY_ENABLED=false
+TASK_TRACKER_UI_ENABLED=false
 ```
 
-Если human API/UI настроен отдельно, изменение `OBSERVABILITY_ENABLED` может быть недостаточным для его отключения: проверьте `TASK_TRACKER_UI_ENABLED` и reverse proxy. При отключении HTTP-сервера не удаляйте данные PostgreSQL или историю задач.
-
+Перезапустите воркер и проверьте порт и маршруты прокси. Режим Managed включает сервер и консоль при запуске. Для ограничения доступа к ним используйте сетевые настройки развёртывания. Отключение HTTP не требует удаления данных PostgreSQL.
 
 ## Центр управления
 
