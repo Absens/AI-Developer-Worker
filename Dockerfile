@@ -11,7 +11,7 @@ RUN set -eu; \
   for attempt in 1 2 3 4 5; do \
     if apt-get update -o Acquire::Retries=5 \
       && apt-get install -y -o Acquire::Retries=5 --no-install-recommends \
-        git curl jq ripgrep ca-certificates openssh-client chromium fonts-liberation; then \
+        git bubblewrap util-linux curl jq ripgrep ca-certificates openssh-client chromium fonts-liberation; then \
       break; \
     fi; \
     if [ "$attempt" = "5" ]; then \
