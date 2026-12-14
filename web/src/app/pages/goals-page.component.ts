@@ -16,6 +16,7 @@ import { EvidenceRefDto, ProjectAnalysisDto, ProjectGoalDto, ProjectGoalStatusDt
 import { ProjectGoalService, StrategyRunResult } from '../services/project-goal.service';
 import { RepositoryDirectoryService } from '../services/repository-directory.service';
 import { SessionService } from '../services/session.service';
+import { planningLabel } from '../utils/planning-labels';
 import {
   canUseCapability,
   formatDate,
@@ -52,8 +53,12 @@ type GoalStatusFilter = ProjectGoalStatusDto | 'all';
       <header class="page__header">
         <div>
           <h1>Цели проекта</h1>
-          <p>Просматривайте цели, их ожидаемые результаты и связанные задачи.</p>
+          <p>Откройте цель, чтобы сравнить ожидаемый результат с выполненными задачами.</p>
         </div>
+        @if (canReadTasks()) {
+          <a pButton routerLink="/proposals" [queryParams]="repositoryFilter.value.trim() ? { repositoryName: repositoryFilter.value.trim() } : {}"
+            data-testid="goals-proposals" label="К предложениям" severity="secondary" icon="pi pi-arrow-right" iconPos="right"></a>
+        }
       </header>
 
       <section class="surface goal-controls" aria-label="Фильтры и анализ целей">
@@ -102,47 +107,32 @@ type GoalStatusFilter = ProjectGoalStatusDto | 'all';
               [loading]="loading()"
               (click)="load()"
             ></button>
-            @if (canRunProjectManager()) {
-              <button
-                pButton
-                type="button"
-                data-testid="goals-run-analysis"
-                icon="pi pi-sitemap"
-                label="Запустить анализ"
-                [loading]="runningAnalysis()"
-                [disabled]="runningStrategy()"
-                (click)="runAnalysis()"
-              ></button>
+            @if (statusFilter.value !== 'all' || repositoryFilter.value.trim()) {
+              <button pButton type="button" label="Сбросить" severity="secondary" [text]="true"
+                data-testid="goals-reset" (click)="showAllGoals()"></button>
             }
           </div>
         </div>
         @if (canRunProjectManager()) {
           <div class="strategy-run">
+            <div class="analysis-option">
+              <button pButton type="button" data-testid="goals-run-analysis" icon="pi pi-sitemap"
+                label="Запустить анализ" [loading]="runningAnalysis()"
+                [disabled]="!repositoryFilter.value.trim() || runningStrategy()" (click)="runAnalysis()"></button>
+            </div>
             <label class="field">
               <span>Задание для стратегии <span class="optional">(необязательно)</span></span>
-              <input
-                pInputText
-                type="text"
-                data-testid="goals-strategy-brief"
-                [formControl]="strategyBriefControl"
-                maxlength="2000"
-              />
+              <input pInputText type="text" data-testid="goals-strategy-brief" [formControl]="strategyBriefControl"
+                placeholder="Например, как сократить число ошибок при оплате" maxlength="2000" />
             </label>
-            <button
-              pButton
-              type="button"
-              data-testid="goals-run-strategy"
-              icon="pi pi-compass"
-              label="Запустить стратегию"
-              severity="secondary"
-              [loading]="runningStrategy()"
-              [disabled]="!repositoryFilter.value.trim() || runningAnalysis()"
-              (click)="runStrategy()"
-            ></button>
+            <button pButton type="button" data-testid="goals-run-strategy" icon="pi pi-compass"
+              label="Запустить стратегию" severity="secondary" [loading]="runningStrategy()"
+              [disabled]="!repositoryFilter.value.trim() || runningAnalysis()" (click)="runStrategy()"></button>
           </div>
-          @if (!repositoryFilter.value.trim()) {
-            <p class="muted strategy-hint">Выберите репозиторий, чтобы запустить стратегию.</p>
-          }
+          <p class="muted strategy-hint">
+            @if (!repositoryFilter.value.trim()) { Выберите репозиторий для запуска. }
+            Анализ выявит проблемы проекта, а стратегия предложит направления развития.
+          </p>
         }
       </section>
 
@@ -181,7 +171,7 @@ type GoalStatusFilter = ProjectGoalStatusDto | 'all';
               @if (strategy.analysisLenses.length) {
                 <div class="tag-row">
                   @for (lens of strategy.analysisLenses; track lens.lens) {
-                    <p-tag [value]="lens.lens" severity="secondary" />
+                    <p-tag [value]="planningLabel(lens.lens)" severity="secondary" />
                   }
                 </div>
               }
@@ -254,7 +244,7 @@ type GoalStatusFilter = ProjectGoalStatusDto | 'all';
 
       <div class="goal-results" aria-live="polite">
         <span class="muted" data-testid="goals-filter-summary">{{ goalFilterSummary() }}</span>
-        @if (!loading()) {
+        @if (!loading() && !loadFailed()) {
           <strong>Найдено {{ goals().length }}</strong>
         }
       </div>
@@ -264,12 +254,17 @@ type GoalStatusFilter = ProjectGoalStatusDto | 'all';
           <p-progressSpinner ariaLabel="Загрузка целей" />
           <span>Загрузка целей</span>
         </div>
+      } @else if (loadFailed()) {
+        <div class="empty-state surface">
+          <h2>Не удалось загрузить цели</h2>
+          <button pButton type="button" label="Повторить" severity="secondary" icon="pi pi-refresh" (click)="load()"></button>
+        </div>
       } @else if (goals().length === 0) {
         <div class="empty-state surface">
           <i class="pi pi-sitemap" aria-hidden="true"></i>
           <h2>{{ emptyGoalTitle() }}</h2>
           <p>{{ emptyGoalDescription() }}</p>
-          @if (statusFilter.value !== 'all') {
+          @if (statusFilter.value !== 'all' || repositoryFilter.value.trim()) {
             <button
               pButton
               type="button"
@@ -286,18 +281,21 @@ type GoalStatusFilter = ProjectGoalStatusDto | 'all';
           @for (goal of goals(); track goal.id) {
             <article class="surface goal-row" [attr.data-testid]="'goal-row-' + goal.id">
               <div class="goal-row__main">
-                <h2><a [id]="'goal-link-' + goal.id" [routerLink]="['/goals', goal.id]" [queryParams]="filterParams()">{{ goal.title }}</a></h2>
+                <div class="goal-title">
+                  <h2><a [id]="'goal-link-' + goal.id" [routerLink]="['/goals', goal.id]" [queryParams]="filterParams()">
+                    {{ goal.title }} <i class="pi pi-arrow-right" aria-hidden="true"></i>
+                  </a></h2>
+                  <p class="goal-row__counts muted">
+                    <span><i class="pi pi-list-check" aria-hidden="true"></i> Задач {{ linkedCount(goal) }}</span>
+                    <span><i class="pi pi-file-edit" aria-hidden="true"></i> Черновиков {{ goal.suggestedTaskProposals.length }}</span>
+                  </p>
+                </div>
                 <div class="tag-row">
                   <p-tag [value]="goalStatusLabel(goal.status)" [severity]="goalStatusSeverity(goal.status)" />
                   <p-tag [value]="'Приоритет: ' + priorityLabel(goal.priority)" [severity]="prioritySeverity(goal.priority)" />
                   <p-tag [value]="'Риск: ' + riskLabel(goal.riskLevel)" [severity]="riskSeverity(goal.riskLevel)" />
                   <p-tag [value]="directory.repoLabel(goal.repositoryName)" severity="secondary" />
                 </div>
-
-                <p class="goal-row__counts muted">
-                  <span>Связанные задачи: {{ linkedCount(goal) }}</span>
-                  <span>Черновики задач: {{ goal.suggestedTaskProposals.length }}</span>
-                </p>
 
                 <div class="goal-summary-grid">
                   <div class="summary-block">
@@ -368,13 +366,24 @@ type GoalStatusFilter = ProjectGoalStatusDto | 'all';
       }
       .strategy-run {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-columns: auto minmax(0, 1fr) auto;
         align-items: end;
         gap: 12px;
         padding-top: 12px;
         border-top: 1px solid var(--console-border);
       }
+      .analysis-option { border-inline-end: 1px solid var(--console-border); padding-inline-end: 12px; }
       .strategy-run button { justify-self: start; }
+      .strategy-run input::placeholder { text-overflow: ellipsis; }
+      .goal-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+      .goal-title i { font-size: .85em; }
+      .goal-row__counts i { margin-inline-end: 2px; }
+      .goal-summary-grid { align-items: start; column-gap: 22px; }
+      .goal-summary-grid h3 { font-size: .875rem; }
+      .goal-row h2 a { text-decoration: none; }
+      .goal-row h2 a:hover, .goal-row h2 a:focus-visible { text-decoration: underline; }
+      .strategy-summary { padding-block: 10px; }
+      .strategy-hint { font-size: .8125rem; }
       .optional { font-weight: 400; }
       .strategy-hint { margin: 0; overflow-wrap: anywhere; }
       .goal-results, .goal-row__counts {
@@ -403,8 +412,15 @@ type GoalStatusFilter = ProjectGoalStatusDto | 'all';
         .goal-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .goal-filters .filter-actions { grid-column: 1 / -1; }
       }
-      @media (max-width: 560px) {
+      @media (max-width: 1000px) {
+        .strategy-run { grid-template-columns: minmax(0, 1fr) auto; }
+        .analysis-option { grid-column: 1 / -1; border: 0; padding: 0; }
+      }
+      @media (max-width: 600px) {
         .goal-filters, .strategy-run { grid-template-columns: minmax(0, 1fr); }
+        .strategy-run button { width: 100%; }
+        .goal-filters .filter-actions button { flex: 1 1 auto; }
+        .goal-row__details summary, .strategy-summary summary { min-height: 44px; }
         .strategy-summary summary span { display: block; margin-inline-start: 0; }
       }
 
@@ -469,6 +485,9 @@ export class GoalsPageComponent implements OnInit {
   });
   protected readonly strategyBriefControl = new FormControl<string>('', { nonNullable: true });
 
+  protected readonly planningLabel = planningLabel;
+  protected readonly canReadTasks = computed(() => canUseCapability(this.session.session(), 'canReadTasks'));
+  protected readonly loadFailed = signal(false);
   protected readonly goals = signal<ProjectGoalDto[]>([]);
   protected readonly linkedTaskCounts = signal<Record<string, number>>({});
   protected readonly loading = signal(false);
@@ -506,6 +525,7 @@ export class GoalsPageComponent implements OnInit {
 
   protected load(refreshStrategyAnalyses = true): void {
     this.goalsRequest?.unsubscribe();
+    this.loadFailed.set(false);
     this.loading.set(true);
     this.error.set(undefined);
     const repositoryName = this.repositoryFilter.value.trim();
@@ -530,6 +550,7 @@ export class GoalsPageComponent implements OnInit {
         },
         error: (error: unknown) => {
           this.error.set(this.errorMessage(error));
+          this.loadFailed.set(true);
           this.goals.set([]);
           this.loading.set(false);
           this.restoreFocus();
@@ -646,7 +667,7 @@ export class GoalsPageComponent implements OnInit {
   protected evidenceSummary(goal: ProjectGoalDto): string {
     return truncate(
       goal.evidenceRefs
-        .map((evidence) => evidence.summary || `${evidence.kind}: ${evidence.ref}`)
+        .map((evidence) => evidence.summary || `${planningLabel(evidence.kind)} · ${evidence.ref}`)
         .filter(Boolean)
         .join(' '),
       260,
@@ -656,7 +677,7 @@ export class GoalsPageComponent implements OnInit {
   protected evidenceSummaryFromRefs(evidenceRefs: EvidenceRefDto[]): string {
     return truncate(
       evidenceRefs
-        .map((evidence) => evidence.summary || `${evidence.kind}: ${evidence.ref}`)
+        .map((evidence) => evidence.summary || `${planningLabel(evidence.kind)} · ${evidence.ref}`)
         .filter(Boolean)
         .join(' '),
       220,
@@ -665,6 +686,7 @@ export class GoalsPageComponent implements OnInit {
 
   protected showAllGoals(): void {
     this.statusFilter.setValue('all');
+    this.repositoryFilter.setValue('');
     this.load();
   }
 
@@ -682,9 +704,11 @@ export class GoalsPageComponent implements OnInit {
   }
 
   protected emptyGoalDescription(): string {
-    return this.statusFilter.value === 'all'
-      ? 'Запустите анализ Project Manager для репозитория или проверьте имя репозитория.'
-      : 'Текущий фильтр скрывает цели в других состояниях. Переключитесь на все цели, чтобы увидеть одобренные, активные и завершенные цели.';
+    if (this.statusFilter.value !== 'all') return 'Сбросьте фильтры, чтобы увидеть цели в других состояниях.';
+    if (!this.canRunProjectManager()) return 'Здесь появятся цели после анализа проекта.';
+    return this.selectedRepository()
+      ? 'Запустите анализ выбранного репозитория, чтобы найти возможные улучшения.'
+      : 'Выберите репозиторий и запустите анализ, чтобы найти возможные улучшения.';
   }
 
   protected goalStatusLabel(status: string): string {

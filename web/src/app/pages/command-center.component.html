@@ -1,40 +1,55 @@
 <div class="center" data-testid="command-center">
   <header class="line">
-    <div><h1>Центр управления</h1>
-      <small><i class="pi pi-clock"></i> {{ snapshot() ? date(snapshot()!.generatedAt) : 'Загрузка данных' }}</small>
+    <div><h1>AI-команда</h1>
+      <p>Следите за работой агентов, решениями и расходом токенов.</p>
     </div>
-    <div class="tools">
-      <select aria-label="Проект" [(ngModel)]="repository" (ngModelChange)="refresh(true)" [disabled]="busy()">
-        <option value="">Все проекты</option>
-        @for (p of snapshot()?.projects; track p.id) { <option [value]="p.id">{{p.name}}</option> }
-      </select>
-      <select aria-label="Период" [(ngModel)]="days" (ngModelChange)="refresh(true)">
-        <option [ngValue]="1">24 часа</option><option [ngValue]="7">7 дней</option><option [ngValue]="30">30 дней</option>
-      </select>
-      <button (click)="auto = !auto" [attr.aria-pressed]="auto">{{ auto ? 'Авто · 15 с' : 'Авто выкл.' }}</button>
-      <button aria-label="Обновить" (click)="refresh()"><i class="pi pi-refresh"></i></button>
+    <div class="tools filters">
+      <label>Проект
+        <select aria-label="Проект" [(ngModel)]="repository" (ngModelChange)="refresh(true)" [disabled]="busy()">
+          <option value="">Все проекты</option>
+          @for (p of snapshot()?.projects; track p.id) { <option [value]="p.id">{{p.name}}</option> }
+        </select>
+      </label>
+      <label>Период
+        <select aria-label="Период" [(ngModel)]="days" (ngModelChange)="refresh(true)">
+          <option [ngValue]="1">24 часа</option><option [ngValue]="7">7 дней</option><option [ngValue]="30">30 дней</option>
+        </select>
+      </label>
+      <button class="auto" (click)="auto = !auto" [attr.aria-pressed]="auto">
+        <i class="pi" [class.pi-check-circle]="auto" [class.pi-pause-circle]="!auto" aria-hidden="true"></i>
+        {{ auto ? 'Автообновление · 15 с' : 'Автообновление выкл.' }}
+      </button>
+      <button (click)="refresh()"><i class="pi pi-refresh" aria-hidden="true"></i> Обновить</button>
     </div>
   </header>
   @if (error()) { <p role="alert">Не удалось обновить данные. {{error()}}</p> }
+  @if (!snapshot() && !error()) { <p role="status">Загружаем данные команды…</p> }
   @if (snapshot(); as data) {
     <div class="metrics">
       <div><span>Активные агенты</span><strong>{{agents()}}</strong><small>Задач в работе · {{active().length}}</small></div>
       <div><span>Завершено</span><strong>{{count('done')}}</strong><small>В очереди · {{count('ready')}}</small></div>
-      <div><span>Нужно решение</span><strong>{{count('awaiting_human','human_testing','blocked')}}</strong><small>С ошибкой · {{count('failed')}}</small></div>
+      <div [class.attention]="count('awaiting_human','human_testing','blocked','failed') > 0"><span>Нужно решение</span><strong>{{count('awaiting_human','human_testing','blocked')}}</strong><small>С ошибкой · {{count('failed')}}</small></div>
       <div><span>Токены за период</span><strong>{{totals().unknown ? '≥ ' : ''}}{{num(totals().volume)}}</strong><small>Вызовов · {{num(totals().calls)}}</small></div>
     </div>
-    <small>Статусы на текущий момент. Расход и события за выбранный период. {{data.limited ? 'Показаны 500 последних обновлённых задач.' : ''}}</small>
-    <nav class="tools" aria-label="Разделы команды">
-      @for (name of ['Работа','Аналитика','Решения','Память']; track name) {
-        @if (name !== 'Память' || admin()) {
-          <button [class.on]="tab() === name" [attr.aria-pressed]="tab() === name" (click)="choose(name)">{{name}}</button>
+    <div class="line">
+      <small>Статусы на {{date(data.generatedAt)}}. Период влияет на расход и события. {{data.limited ? 'Показаны 500 последних обновлённых задач.' : ''}}</small>
+      <a routerLink="/quality" [queryParams]="{repository: repository || undefined, status: 'human_testing'}">
+        На ручной проверке · {{count('human_testing')}} <i class="pi pi-arrow-right" aria-hidden="true"></i>
+      </a>
+    </div>
+    <nav aria-label="Разделы команды">
+      @for (item of [['Работа','pi-briefcase'],['Аналитика','pi-chart-bar'],['Решения','pi-history'],['Память','pi-book']]; track item[0]) {
+        @if (item[0] !== 'Память' || admin()) {
+          <button [class.on]="tab() === item[0]" [attr.aria-pressed]="tab() === item[0]" (click)="choose(item[0])">
+            <i class="pi {{item[1]}}" aria-hidden="true"></i> {{item[0]}}
+          </button>
         }
       }
     </nav>
     @if (tab() === 'Работа') {
       <div class="columns">
         <section>
-          <div class="line"><h2>Команда и задачи</h2>
+          <div class="line"><h2>Задачи · {{visible().length}}</h2>
             <select aria-label="Статус задач" [(ngModel)]="filter">
               <option value="">Все задачи</option><option value="active">В работе</option>
               <option value="ready">Очередь</option><option value="attention">Нужно внимание</option>
@@ -42,7 +57,7 @@
           </div>
           @if (feedback()) { <p role="status">{{feedback()}}</p> }
           @if (pending(); as op) {
-            <form id="agent-action" tabindex="-1" (ngSubmit)="submit()" class="editor">
+            <form id="agent-action" tabindex="-1" (ngSubmit)="submit()" (keydown.escape)="!busy() && pending.set(null)" class="editor">
               <b>{{op.label}} · {{op.task.title}}</b>
               @if (op.action === 'priority') {
                 <select aria-label="Приоритет" name="priority" [(ngModel)]="value">
@@ -50,10 +65,12 @@
                   <option value="critical">Критический</option><option value="blocker">Блокирующий</option>
                 </select>
               } @else if (op.action === 'pause' || op.action === 'stop') {
-                <p>Воркер проверит запрос на ближайшей границе этапа до отправки кода. Текущая команда завершится. Локальные изменения останутся в рабочей копии.</p>
+                <p>Исполнитель закончит текущую команду и проверит запрос между этапами, до отправки кода. Локальные изменения сохранятся.</p>
               } @else {
-                @if (op.action === 'instruction') { <small>Комментарий будет доступен при следующем формировании контекста задачи.</small> }
-                <textarea name="value" [(ngModel)]="value" maxlength="2000" required [placeholder]="op.action === 'instruction' ? 'Инструкция для команды' : 'Причина действия'"></textarea>
+                @if (op.action === 'instruction') { <small>Команда получит комментарий при следующей загрузке задачи.</small> }
+                <label>{{op.action === 'instruction' ? 'Инструкция для команды' : 'Причина действия'}}
+                  <textarea rows="3" name="value" [(ngModel)]="value" maxlength="2000" required></textarea>
+                </label>
               }
               <div class="tools"><button class="on" [disabled]="busy() || (!value.trim() && op.action !== 'pause' && op.action !== 'stop')">Подтвердить</button>
                 <button type="button" (click)="pending.set(null)" [disabled]="busy()">Назад</button></div>
@@ -61,8 +78,15 @@
           }
           @for (t of visible(); track t.id) {
             <article>
-              <div class="line"><small>{{project(t.project)}} · {{status(t.priority || 'normal')}}</small><span class="pill" [class.fail]="t.status === 'failed'">{{status(t.status)}}</span></div>
+              <div class="line"><small>{{project(t.project)}} · {{t.id}} · {{status(t.priority || 'normal')}} приоритет</small>
+                <span class="pill" [class.fail]="t.status === 'failed'" [class.attention]="['blocked','human_testing','awaiting_human'].includes(t.status)">{{status(t.status)}}</span>
+              </div>
               <a [routerLink]="['/',t.id]">{{t.title}}</a>
+              @if (['human_testing','review','done','failed'].includes(t.status)) {
+                <a [routerLink]="['/quality',t.id]" [queryParams]="{repository: repository || undefined}">
+                  <i class="pi pi-shield" aria-hidden="true"></i> {{t.status === 'human_testing' ? 'Перейти к приёмке' : 'Отчёт о качестве'}}
+                </a>
+              }
               @if (t.worker) {
                 <div class="tools"><b class="live">● {{t.worker}}</b>
                   @for (agent of t.agents; track agent) { <span class="pill">{{agent}}</span> }
@@ -71,9 +95,9 @@
               @if (t.request && t.worker) { <small>Ожидает исполнения · {{t.request === 'pause' ? 'пауза' : 'остановка'}}</small> }
               @if (operator() && !['done','cancelled'].includes(t.status)) {
                 <div class="tools actions">
-                  @if (t.worker && !t.request && ['analyzing','implementing','validating','decomposing'].includes(t.status)) {
-                    <button (click)="ask(t,'pause','Пауза')">Пауза</button>
-                    <button (click)="ask(t,'stop','Остановить')">Остановить</button>
+                  @let running = t.worker && !t.request && ['analyzing','implementing','validating','decomposing'].includes(t.status);
+                  @if (running) {
+                    <button (click)="ask(t,'pause','Пауза')"><i class="pi pi-pause" aria-hidden="true"></i> Пауза</button>
                   }
                   @if (t.status === 'ready') {
                     <button (click)="ask(t,'priority','Приоритет')">Приоритет</button>
@@ -82,11 +106,21 @@
                   @if (t.status === 'blocked') { <button (click)="ask(t,'resume','Продолжить')">Продолжить</button> }
                   @if (t.status === 'failed') { <button (click)="ask(t,'retry','Повторить')">Повторить</button> }
                   <button (click)="ask(t,'instruction','Инструкция')">Инструкция</button>
-                  @if (['blocked','ready','failed'].includes(t.status)) { <button (click)="ask(t,'cancel','Отменить задачу')">Отменить</button> }
+                  @if (running) {
+                    <button class="danger" (click)="ask(t,'stop','Остановить')">Остановить</button>
+                  }
+                  @if (['blocked','ready','failed'].includes(t.status)) { <button class="danger" (click)="ask(t,'cancel','Отменить задачу')">Отменить задачу</button> }
                 </div>
               }
             </article>
-          } @empty { <p>Задач по этому фильтру нет.</p> }
+          } @empty {
+            @if (filter()) {
+              <div class="line"><p>Задач с таким статусом нет.</p><button (click)="filter.set('')">Все задачи</button></div>
+            } @else {
+              <p>Когда команда получит задачи, здесь появятся исполнители и статус работы.</p>
+              <a routerLink="/">Открыть очередь <i class="pi pi-arrow-right" aria-hidden="true"></i></a>
+            }
+          }
         </section>
         <section><h2>Лента событий</h2>
           @for (e of data.feed; track e.id) {
@@ -94,13 +128,13 @@
               <a [routerLink]="['/',e.taskId]">{{title(e.taskId)}}</a>
               <p>{{e.message}}</p>
             </article>
-          } @empty { <p>За этот период событий нет.</p> }
+          } @empty { <p>За этот период событий нет. Попробуйте выбрать другой период или проект.</p> }
         </section>
       </div>
     } @else if (tab() === 'Аналитика') {
       <section>
         <div class="line"><h2>Расход и результативность</h2><div class="tools">
-          @for (g of groups; track g[0]) { <button [class.on]="group() === g[0]" (click)="group.set(g[0])">{{g[1]}}</button> }
+          @for (g of groups; track g[0]) { <button [class.on]="group() === g[0]" [attr.aria-pressed]="group() === g[0]" (click)="group.set(g[0])">{{g[1]}}</button> }
         </div></div>
         <p>Завершено вызовов {{totals().completed}} из {{totals().calls}} · Исправления по ревью {{totals().fixes}} · Без данных о токенах {{totals().unknown}}</p>
         @for (row of breakdown(); track row.name) {
@@ -110,7 +144,7 @@
             <div class="bar"><div [style.width.%]="100 * row.volume / (totals().volume || 1)"></div></div>
             <small>Завершено {{row.completed}} из {{row.calls}} · {{num(row.ms / 1000)}} с суммарно</small>
           </article>
-        } @empty { <p>Данных о вызовах пока нет.</p> }
+        } @empty { <p>За выбранный период нет вызовов моделей. Расход появится после работы агентов.</p> }
         @if (models().length) {
           <details><summary>Тарифы моделей · USD за миллион токенов</summary>
             <p>Оценка по введённым ставкам действует до выхода со страницы. Введите все три ставки для каждой модели.</p>
@@ -128,10 +162,11 @@
       <section><h2>История решений</h2>
         @for (d of data.decisions; track d.id) {
           <article><small>{{date(d.time)}} · {{status(d.kind)}}</small><a [routerLink]="['/',d.taskId]">{{title(d.taskId)}}</a><p>{{d.message}}</p></article>
-        } @empty { <p>За этот период решений нет.</p> }
+        } @empty { <p>За этот период решений нет. Выберите другой период или проект, чтобы посмотреть историю.</p> }
       </section>
     } @else if (admin()) {
-      <section><h2>Инженерная память</h2>
+      <section><h2>Правила проекта</h2>
+        <p>Команда учитывает утверждённые правила при работе над задачами.</p>
         @if (!repository) { <p>Выберите проект вверху страницы, чтобы открыть его правила.</p> }
         @else if (memoryError()) { <p role="alert">{{memoryError()}}</p> }
         @else {
