@@ -29,6 +29,27 @@ export interface ManagedProjectDto {
   active?: { revision: number; definition: ProjectDefinitionDto; cloneUrl: string };
   status: 'draft' | 'pending' | 'ready' | 'error' | 'paused'; lastError?: string;
 }
+
+export type DiagnosticMode = 'inspect' | 'validate';
+export type DiagnosticStatus = 'pass' | 'warn' | 'fail';
+
+export interface ProjectDiagnosticsDto {
+  projectId: string;
+  projectRevision: number;
+  checkedAt: string;
+  mode: DiagnosticMode;
+  status: DiagnosticStatus;
+  canValidate: boolean;
+  checks: {
+    id: string;
+    label: string;
+    status: DiagnosticStatus | 'skipped';
+    detail: string;
+    hint?: string;
+    durationMs?: number;
+  }[];
+}
+
 export interface SettingsViewDto {
   agents?: AgentOptionsDto & { botCredentialConfigured: boolean; status: "pending" | "ready" | "error" };
   revision: number;
