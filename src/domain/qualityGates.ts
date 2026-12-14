@@ -19,8 +19,9 @@ import type {
 import { runQaScenarios, type QaSession } from "./qaScenarios.js";
 import { runVisualQa, type VisualQaOptions } from "./visualQa.js";
 import type { Logger } from "../utils/logger.js";
+import { withGitTreeWorkspace } from "../integrations/settings/diagnosticWorkspace.js";
 import { withProjectSnapshot } from "../integrations/projectCommands.js";
-import { loadExecutionIsolation } from "../utils/executorIsolation.js";
+import { loadExecutionIsolation, runIsolatedProjectCommand } from "../utils/executorIsolation.js";
 import { runShellCommand } from "../utils/shell.js";
 
 export type QualityGateCommandRunner = (
@@ -32,6 +33,9 @@ interface QualityGateRunOptions extends VisualQaOptions {
   qaSession?: QaSession;
   logger?: Logger;
   commandRunner?: QualityGateCommandRunner;
+  validationTree?: string;
+  /** Read the exact successful build before any disposable workspace is removed. */
+  onValidated?: (cwd: string, gates: QualityGateResult[]) => Promise<void>;
 }
 
 const LOG_OUTPUT_LIMIT = 2_000;
@@ -367,6 +371,15 @@ export const runQualityGates = async (
   options: QualityGateRunOptions,
 ): Promise<QualityGateResult[]> => {
   const policy = config.executionIsolation ?? loadExecutionIsolation();
+  if (options.validationTree) {
+    // Use the same candidate tree for every check, including the preview. Never serve a previous build
+    // left in the checkout. The caller verifies the committed tree again before publication.
+    return withGitTreeWorkspace(resolve(options.cwd), options.validationTree, cwd => runQualityGates(
+      { ...config, repoPath: cwd, coverageReportWorkspaceOnly: true },
+      { ...options, cwd, validationTree: undefined, commandRunner: policy.mode === "bubblewrap"
+        ? (cmd, opts) => runIsolatedProjectCommand(cmd, opts, policy) : runShellCommand },
+    ));
+  }
   if (!options.commandRunner && policy.mode === "bubblewrap") {
     // All gates see the same build and coverage artifacts. Never copy changes back to the checkout.
     return withProjectSnapshot(options.cwd, (cwd, commandRunner) => runQualityGates(
@@ -446,6 +459,7 @@ export const runQualityGates = async (
     }
   }
 
+  if (options.onValidated && qualityGatesPassed(results)) await options.onValidated(options.cwd, results);
   return results;
 };
 
