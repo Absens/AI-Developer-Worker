@@ -943,6 +943,7 @@ export interface ValidationResult {
 export type MergeRequestState = "opened" | "merged" | "closed" | (string & {});
 
 export interface MergeRequestInfo {
+  sourceSha?: string;
   id: number;
   iid: number;
   url: string;

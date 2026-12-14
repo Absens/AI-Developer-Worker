@@ -10,6 +10,7 @@ import { Logger } from "../../utils/logger.js";
 import { withRetry } from "../../utils/retry.js";
 
 interface GitLabMergeRequestResponse {
+  sha?: string | null;
   id: number;
   iid: number;
   web_url: string;
@@ -59,6 +60,7 @@ const toMergeRequestInfo = (
   url: payload.web_url,
   title: payload.title,
   sourceBranch: payload.source_branch,
+  ...(payload.sha ? { sourceSha: payload.sha } : {}),
   targetBranch: payload.target_branch,
   ...(payload.state ? { state: payload.state } : {}),
   ...(payload.merged_at ? { mergedAt: payload.merged_at } : {}),

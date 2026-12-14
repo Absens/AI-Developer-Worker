@@ -1102,6 +1102,8 @@ it("stops a rejected implementation before pushing or opening a GitLab MR", asyn
     expect(options?.sandbox).toBe("read-only");
     return { process: { stdout: "", stderr: "", exitCode: 0 },
       finalMessage: JSON.stringify({ commit, verdict: "request_changes", summary: "Needs work",
+        checks: Object.fromEntries(["product","architecture","logic","security","qa","ui"].map(k =>
+          [k, {status:k === "logic" ? "failed" : "passed",reason:"Reviewed"}])),
         blockers: ["src/example.ts:2 missing validation"], warnings: [] }) };
   };
   const orchestrator = new InternalWorkerOrchestrator(createGlobalConfig(), [
@@ -1113,4 +1115,27 @@ it("stops a rejected implementation before pushing or opening a GitLab MR", asyn
   expect(result.events.find(e => e.kind === "independent_review")?.message).toContain("missing validation");
   expect(git.pushes).toEqual([]);
   expect(gitlab.createCalls).toEqual([]);
+});
+
+it("starts a fresh analysis and branch after the merged result was returned for rework", async () => {
+  const tracker = new InMemoryTaskTrackerClient();
+  const task = await tracker.createTask(baseTaskInput());
+  const git = new FakeGitService();
+  const gitlab = new FakeGitLabService();
+  const codex = new FakeCodexRunner(git);
+  const orchestrator = createOrchestrator(tracker, gitlab, codex, git);
+  await orchestrator.runOnce();
+  const review = await tracker.getTask(task.id);
+  expect(review.status).toBe("review");
+  await tracker.setStatus(task.id, "human_testing");
+  const reason = "Fix empty totals on mobile";
+  await tracker.requestRework(task.id, { actor: human, reason, expectedRevisionNumber:1,
+    expectedUpdatedAt:(await tracker.getTask(task.id)).updatedAt });
+  git.hasCommittedDiff = false;
+  await orchestrator.runOnce();
+  const result = await tracker.getTask(task.id);
+  expect(codex.initialPrompts.at(-1)).toContain(reason);
+  expect(gitlab.createCalls).toEqual(["feature/ai-task-internal-1", "feature/ai-task-internal-1-rework-1"]);
+  expect(result.status).toBe("review");
+  expect(result.events.filter(e => e.kind === "quality_published").map(e => e.payload?.revision)).toEqual([1,2]);
 });

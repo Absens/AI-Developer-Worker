@@ -1,10 +1,13 @@
 import { expect, it, vi } from "vitest";
 import type { EngineeringMemory } from "../src/domain/engineeringMemory.js";
-import { reviewAndPush } from "../src/domain/independentReviewer.js";
+import { parseReview, reviewAndPush, ReviewChangesRequested } from "../src/domain/independentReviewer.js";
 import type { CodexRunner, GitService } from "../src/models/types.js";
 
 const commit = "a".repeat(40);
-const approved = { commit, verdict: "approve", summary: "OK", blockers: [], warnings: [] };
+const legacy = { commit, verdict: "approve", summary: "OK", blockers: [], warnings: [] };
+const approved = { ...legacy, checks: Object.fromEntries(
+  ["product","architecture","logic","security","qa","ui"].map(k => [k, {status:"passed",reason:"Checked"}]),
+) };
 const setup = (message = JSON.stringify(approved)) => {
   const push = vi.fn(async () => {});
   const getHeadSha = vi.fn(async () => commit);
@@ -18,7 +21,7 @@ const setup = (message = JSON.stringify(approved)) => {
   return { push, run, record, getHeadSha, runInitial };
 };
 
-it.each(["", "pass", "{}", JSON.stringify({ ...approved, commit: "c".repeat(40) }),
+it.each(["", "pass", "{}", JSON.stringify(legacy), JSON.stringify({ ...approved, commit: "c".repeat(40) }),
   JSON.stringify({ ...approved, blockers: ["stop"] }), JSON.stringify({ ...approved, warnings: [null] }),
   JSON.stringify({ ...approved, verdict: "request_changes" })])("blocks invalid review %s", async raw => {
   const f = setup(raw);
@@ -67,4 +70,73 @@ it("does not learn a solution when the approved push fails", async () => {
   f.push.mockRejectedValueOnce(new Error("push failed"));
   await expect(f.run(true, { prompt: () => "", save, observe: vi.fn() })).rejects.toThrow("push failed");
   expect(save).not.toHaveBeenCalled();
+});
+
+const checks = {
+  product: { status: "passed", reason: "Критерии задачи выполнены." },
+  architecture: { status: "passed", reason: "Слой API сохранил контракт." },
+  logic: { status: "passed", reason: "Пустой список обработан." },
+  security: { status: "passed", reason: "Права чтения проверяются сервером." },
+  qa: { status: "warning", reason: "Нет отдельного теста на пустой список." },
+  ui: { status: "not_applicable", reason: "Изменён только API." },
+};
+
+it("requests all six evidence areas in a single read-only review and records warnings", async () => {
+  const f = setup(JSON.stringify({ ...approved, checks }));
+  await f.run();
+  expect(f.runInitial).toHaveBeenCalledTimes(1);
+  expect(f.runInitial).toHaveBeenCalledWith(expect.stringContaining("static review only"), undefined,
+    expect.objectContaining({ sandbox: "read-only", outputSchema: expect.objectContaining({
+      required: expect.arrayContaining(["checks"]),
+      properties: expect.objectContaining({ checks: expect.objectContaining({ required: Object.keys(checks) }) }),
+    }) }));
+  expect(f.record).toHaveBeenCalledWith({ ...approved, checks, warnings: [checks.qa.reason] }, expect.any(String));
+  expect(f.push).toHaveBeenCalledWith("feature/test", commit);
+});
+
+it("does not fabricate checks for legacy reports", () => {
+  expect(parseReview(JSON.stringify(legacy), commit)).toEqual(legacy);
+});
+
+it.each([
+  null, {}, { ...checks, other: checks.qa }, { ...checks, product: checks.ui },
+  { ...checks, ui: { status: "passed", reason: " " } },
+  { ...checks, logic: { status: "ok", reason: "OK" } },
+  { ...checks, security: { ...checks.security, extra: true } },
+])("blocks malformed or incomplete check evidence %#", async invalidChecks => {
+  const f = setup(JSON.stringify({ ...approved, checks: invalidChecks }));
+  await expect(f.run()).rejects.toThrow(/invalid/);
+  expect(f.record).not.toHaveBeenCalled();
+  expect(f.push).not.toHaveBeenCalled();
+});
+
+it("overrides an approval with concrete blockers and exposes only redacted feedback to the repair loop", async () => {
+  const security = { status: "failed", reason: "src/api.ts:55 TOKEN=secret-value" };
+  const f = setup(JSON.stringify({ ...approved, checks: { ...checks, security } }));
+  const rejected = f.run();
+  await expect(rejected).rejects.toBeInstanceOf(ReviewChangesRequested);
+  await expect(rejected).rejects.toMatchObject({ report: {
+    verdict: "request_changes", blockers: ["src/api.ts:55 TOKEN=[redacted]"],
+  } });
+  expect(JSON.stringify(f.record.mock.calls)).not.toContain("secret-value");
+  expect(f.push).not.toHaveBeenCalled();
+});
+
+it("stops an unverifiable review without requesting code changes", async () => {
+  const product = { status: "unverified", reason: "Критерии приёмки не читаются." };
+  const f = setup(JSON.stringify({ ...approved, checks: { ...checks, product } }));
+  const stopped = f.run();
+  await expect(stopped).rejects.toThrow(product.reason);
+  await expect(stopped).rejects.not.toBeInstanceOf(ReviewChangesRequested);
+  expect(f.record).toHaveBeenCalledWith(expect.objectContaining({ verdict: "request_changes" }), expect.any(String));
+  expect(f.push).not.toHaveBeenCalled();
+});
+
+it("never authorizes repairs on a checkout that changed during review", async () => {
+  const f = setup(JSON.stringify({ ...approved, verdict: "request_changes", blockers: ["Broken access control"] }));
+  f.getHeadSha.mockResolvedValueOnce(commit).mockResolvedValueOnce("d".repeat(40));
+  const stopped = f.run();
+  await expect(stopped).rejects.toThrow(/changed/);
+  await expect(stopped).rejects.not.toBeInstanceOf(ReviewChangesRequested);
+  expect(f.push).not.toHaveBeenCalled();
 });
