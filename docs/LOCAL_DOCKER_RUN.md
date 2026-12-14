@@ -77,7 +77,7 @@ WORKER_RUN_ONCE=false
 WORKER_PREFLIGHT_ONLY=false
 ```
 
-Значение `danger-full-access` из [шаблона](../.env.example) даёт Codex широкие права. Для первого запуска используйте `workspace-write`. Compose задаёт `REPO_PATH=/workspace/project` и `CODEX_HOME=/codex-home` внутри контейнера.
+В [шаблоне](../.env.example) для Codex задано `workspace-write`. [Изоляцию команд проекта](EXECUTION_ENVIRONMENT.md#изоляция-исполнителей) включайте отдельно. Compose задаёт `REPO_PATH=/workspace/project` и `CODEX_HOME=/codex-home` внутри контейнера.
 
 - Задайте `GITLAB_URL`, `GITLAB_TOKEN`, `GITLAB_PROJECT_ID`, `BASE_BRANCH` и `WORKER_ID`. Проверьте права на чтение, push и создание MR, имя и почту автора коммитов. Для HTTPS можно задать `GIT_REPOSITORY_URL` без пароля и отдельный `GIT_REPOSITORY_TOKEN`. По умолчанию Git использует `GITLAB_TOKEN`.
 - Проверьте `TEST_COMMAND`, `LINT_COMMAND`, `MAX_FIX_ATTEMPTS` и дополнительные проверки. Команды выполняются в контейнере в целевом проекте.

@@ -69,7 +69,7 @@ WORKER_PREFLIGHT_ONLY=false
 
 Заполните `GITLAB_URL`, `GITLAB_TOKEN`, `GITLAB_PROJECT_ID`, `BASE_BRANCH` и `WORKER_ID`. Для Yandex укажите `TRACKER_TOKEN`, `TRACKER_ORG_ID`, `TRACKER_DEFAULT_QUEUE` и проверьте `TRACKER_STATUS_MAP_FILE`. При переходе на `TASK_TRACKER_PROVIDER=internal` замените `LOCK_BACKEND=tracker` на `LOCK_BACKEND=none`. Порядок включения консоли и настройки [env/fleet описан отдельно](LOCAL_DOCKER_RUN.md).
 
-Проверьте `TEST_COMMAND` и `LINT_COMMAND` для Linux. Зависимости, собранные в Windows, могут не работать в контейнере. Не используйте `danger-full-access` из шаблона для недоверенного кода. Перед запуском изолируйте процессы, файлы, сеть и секреты.
+Проверьте `TEST_COMMAND` и `LINT_COMMAND` для Linux. Зависимости, собранные в Windows, могут не работать в контейнере. Оставьте в шаблоне `CODEX_SANDBOX=workspace-write`. Перед запуском изолируйте процессы, файлы, сеть и секреты.
 
 ### 2. Проверьте конфигурацию
 

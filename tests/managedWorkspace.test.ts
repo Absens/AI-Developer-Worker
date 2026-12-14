@@ -1,15 +1,43 @@
-import { mkdtemp, mkdir, rm, symlink } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { ManagedGitLabGateway } from "../src/integrations/settings/gitlab.js";
-import { ManagedWorkspace } from "../src/integrations/settings/workspace.js";
+import { assertManagedCheckout, ManagedWorkspace } from "../src/integrations/settings/workspace.js";
 
 const origin = "https://gitlab.example.test";
 const id = "3d60a22c-0e91-47fb-a5b6-203317881829";
 const remote = { id: "42", name: "demo", defaultBranch: "main", cloneUrl: `${origin}/team/demo.git` };
 const temporary: string[] = [];
 afterEach(async () => { for (const p of temporary.splice(0)) await rm(p, { force: true, recursive: true }); });
+
+it("rechecks the checkout and its Git directory before dispatch, including after a volume is lost", async () => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "managed-test-"));
+  temporary.push(root);
+  const path = join(root, id);
+  await mkdir(join(path, ".git"), { recursive: true });
+  await expect(assertManagedCheckout(path)).resolves.toBeUndefined();
+  await rm(join(path, ".git"), { recursive: true });
+  await expect(assertManagedCheckout(path)).rejects.toMatchObject({ message: expect.not.stringContaining(root) });
+  await writeFile(join(path, ".git"), "gitdir: ../other");
+  await expect(assertManagedCheckout(path)).rejects.toThrow();
+  await rm(path, { recursive: true });
+  await expect(assertManagedCheckout(path)).rejects.toMatchObject({ message: expect.not.stringContaining(root) });
+});
+
+it("rejects replaced checkout directories, linked parents and linked Git metadata", async () => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "managed-test-"));
+  temporary.push(root);
+  const path = join(root, id);
+  await mkdir(join(path, ".git"), { recursive: true });
+  await symlink(path, join(root, "linked"), "dir");
+  await symlink(root, join(root, "parent"), "dir");
+  await expect(assertManagedCheckout(join(root, "linked"))).rejects.toThrow();
+  await expect(assertManagedCheckout(join(root, "parent", id))).rejects.toThrow();
+  await mkdir(join(root, "other"));
+  await symlink(join(path, ".git"), join(root, "other", ".git"), "dir");
+  await expect(assertManagedCheckout(join(root, "other"))).rejects.toThrow();
+});
 
 it("never follows credential-bearing API redirects", async () => {
   const fetcher = vi.fn(async (_url: string | URL | Request, _options?: RequestInit) => new Response(null, { status: 302, headers: { location: "https://evil.test" } }));

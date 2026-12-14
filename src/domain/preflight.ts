@@ -13,6 +13,10 @@ import type {
   TrackerClient,
 } from "../models/types.js";
 import { Logger } from "../utils/logger.js";
+import { withProjectSnapshot } from "../integrations/projectCommands.js";
+import { runCodexProbe } from "../integrations/codex/isolation.js";
+import { getCodexShellEnv } from "../integrations/codex/auth.js";
+import { loadExecutionIsolation, assertExecutionIsolation } from "../utils/executorIsolation.js";
 import { runShellCommand } from "../utils/shell.js";
 import type { ProcessResult } from "../models/types.js";
 
@@ -50,15 +54,6 @@ const buildCodexHelpCommand = (config: AppConfig, args: string[]): string =>
   [config.codexCliCommand, ...config.codexCliArgs, ...args]
     .map(quoteShellArg)
     .join(" ");
-
-const buildCodexExecHelpCommand = (config: AppConfig): string =>
-  buildCodexHelpCommand(config, ["exec", "--help"]);
-
-const buildCodexExecResumeHelpCommand = (config: AppConfig): string =>
-  buildCodexHelpCommand(config, ["exec", "resume", "--help"]);
-
-const buildCodexExecReviewHelpCommand = (config: AppConfig): string =>
-  buildCodexHelpCommand(config, ["exec", "review", "--help"]);
 
 const defaultInternalTrackerChecker: InternalTrackerChecker = async (databaseUrl) => {
   const pool = new Pool({ connectionString: databaseUrl });
@@ -100,6 +95,8 @@ export class PreflightService {
     private readonly internalTrackerChecker: InternalTrackerChecker = defaultInternalTrackerChecker,
   ) {}
 
+  private get isolation() { return this.config.executionIsolation ?? loadExecutionIsolation(); }
+
   async run(): Promise<PreflightCheckResult[]> {
     const checks: PreflightCheckResult[] = [
       {
@@ -108,6 +105,10 @@ export class PreflightService {
         details: "Configuration and Tracker status map loaded successfully.",
       },
     ];
+    if (this.isolation.mode === "bubblewrap") {
+      await this.record(checks, "Execution isolation", () => assertExecutionIsolation(this.isolation), () => "Bubblewrap is available.");
+      if (hasPreflightFailures(checks)) return checks;
+    }
     const internalTracker =
       this.config.taskTracker?.provider === "internal"
         ? this.config.taskTracker.internal
@@ -478,30 +479,33 @@ export class PreflightService {
       );
     }
 
-    const testResult = await this.commandRunner(this.config.testCommand, {
-      cwd: this.config.repoPath,
-    });
-    if (testResult.exitCode !== 0) {
-      throw new Error(buildCommandFailure("TEST_COMMAND", this.config.testCommand, testResult));
+    if (this.commandRunner === runShellCommand && this.isolation.mode === "bubblewrap") {
+      return withProjectSnapshot(this.config.repoPath, (cwd, runner) => this.runTargetCommands(cwd, runner), this.isolation);
     }
+    return this.runTargetCommands(this.config.repoPath, this.commandRunner);
+  }
 
-    const lintResult = await this.commandRunner(this.config.lintCommand, {
-      cwd: this.config.repoPath,
-    });
-    if (lintResult.exitCode !== 0) {
-      throw new Error(buildCommandFailure("LINT_COMMAND", this.config.lintCommand, lintResult));
+  private async runTargetCommands(cwd: string, runner: ShellCommandRunner): Promise<string> {
+    for (const [label, command] of [["TEST_COMMAND", this.config.testCommand], ["LINT_COMMAND", this.config.lintCommand]] as const) {
+      const result = await runner(command, { cwd });
+      if (result.exitCode !== 0 || result.timedOut) throw new Error(buildCommandFailure(label, command, result));
     }
-
     return "TEST_COMMAND and LINT_COMMAND completed successfully.";
   }
 
+  private codexHelp(args: string[]): Promise<ProcessResult> {
+    const cwd = this.config.repoPath;
+    return this.commandRunner === runShellCommand && this.isolation.mode === "bubblewrap"
+      ? runCodexProbe({ cwd, command: this.config.codexCliCommand, args: [...this.config.codexCliArgs, ...args],
+        env: getCodexShellEnv(this.config) }, this.isolation)
+      : this.commandRunner(buildCodexHelpCommand(this.config, args), { cwd });
+  }
+
   private async checkCodexImageInput(): Promise<string> {
-    const execCommand = buildCodexExecHelpCommand(this.config);
-    const execResult = await this.commandRunner(execCommand, {
-      cwd: this.config.repoPath,
-    });
+    const execCommand = ["exec", "--help"];
+    const execResult = await this.codexHelp(execCommand);
     if (execResult.exitCode !== 0) {
-      throw new Error(buildCommandFailure("CODEX_IMAGE_INPUT_HELP", execCommand, execResult));
+      throw new Error(buildCommandFailure("CODEX_IMAGE_INPUT_HELP", buildCodexHelpCommand(this.config, execCommand), execResult));
     }
     if (!execResult.stdout.includes("--image")) {
       throw new Error(
@@ -509,13 +513,11 @@ export class PreflightService {
       );
     }
 
-    const resumeCommand = buildCodexExecResumeHelpCommand(this.config);
-    const resumeResult = await this.commandRunner(resumeCommand, {
-      cwd: this.config.repoPath,
-    });
+    const resumeCommand = ["exec", "resume", "--help"];
+    const resumeResult = await this.codexHelp(resumeCommand);
     if (resumeResult.exitCode !== 0) {
       throw new Error(
-        buildCommandFailure("CODEX_IMAGE_RESUME_INPUT_HELP", resumeCommand, resumeResult),
+        buildCommandFailure("CODEX_IMAGE_RESUME_INPUT_HELP", buildCodexHelpCommand(this.config, resumeCommand), resumeResult),
       );
     }
     if (!resumeResult.stdout.includes("--image")) {
@@ -528,12 +530,10 @@ export class PreflightService {
   }
 
   private async checkCodexSelfReview(): Promise<string> {
-    const command = buildCodexExecReviewHelpCommand(this.config);
-    const result = await this.commandRunner(command, {
-      cwd: this.config.repoPath,
-    });
+    const command = ["exec", "review", "--help"];
+    const result = await this.codexHelp(command);
     if (result.exitCode !== 0) {
-      throw new Error(buildCommandFailure("CODEX_SELF_REVIEW_HELP", command, result));
+      throw new Error(buildCommandFailure("CODEX_SELF_REVIEW_HELP", buildCodexHelpCommand(this.config, command), result));
     }
 
     const output = `${result.stdout}\n${result.stderr}`;

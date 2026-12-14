@@ -72,6 +72,8 @@ it("pins configuration for resume/review, while fresh tasks get a newer revision
   const task = await tracker.createTask({ title: "Pinned task", description: "Resume must keep its original configuration.", createdBy: { owner: "human", id: "admin" }, repositoryName: f.id });
   const original = (await f.service.executionSnapshot(f.id))!;
   await pinManagedTaskConfiguration(tracker, task, original, "worker");
+  await expect(pinManagedTaskConfiguration(tracker, await tracker.getTask(task.id), original, "worker", "bubblewrap"))
+    .rejects.toThrow("Режим изоляции изменился");
   const document = await f.store.read();
   const newSettings = {
     tokenBudget: 10_000,

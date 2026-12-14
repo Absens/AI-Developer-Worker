@@ -44,7 +44,7 @@
           <div class="project-search">
             <input #search pInputText type="search" data-testid="settings-project-search" aria-label="Поиск проектов"
               placeholder="Название, ветка или ID GitLab" [ngModel]="projectSearch()"
-              (ngModelChange)="projectSearch.set($event)" [disabled]="editing()" />
+              (ngModelChange)="filterProjects($event)" [disabled]="editing()" />
             <small role="status">Найдено {{ visibleProjects().length }} из {{ settings.projects.length }}</small>
             @if (!visibleProjects().length) {
               <button pButton type="button" severity="secondary" label="Сбросить поиск" [disabled]="editing()"
@@ -256,6 +256,15 @@
               }
               <button #editProjectButton pButton type="button" label="Изменить" severity="secondary"
                 (click)="startProject(item, editProjectButton)" [disabled]="busy() || editing()"></button>
+              @if (canManageSettings()) {
+                <button pButton type="button" data-testid="project-diagnostics" severity="secondary" [outlined]="true"
+                  [label]="diagnosticsFor() === item.id ? 'Скрыть отчёт' : 'Проверить готовность'"
+                  [icon]="diagnosticsFor() === item.id ? 'pi pi-chevron-up' : 'pi pi-check-square'"
+                  [attr.aria-expanded]="diagnosticsFor() === item.id"
+                  [attr.aria-controls]="diagnosticsFor() === item.id ? 'project-readiness' : null"
+                  [disabled]="busy() || editing()"
+                  (click)="diagnosticsFor.set(diagnosticsFor() === item.id ? null : item.id)"></button>
+              }
               @if (!item.enabled || item.status === 'error') {
                 <button pButton type="button" label="Проверить и включить" (click)="setEnabled(item, true)"
                   [disabled]="busy() || editing()" data-testid="enable-project"></button>
@@ -265,6 +274,10 @@
                   [disabled]="busy() || editing()"></button>
               }
             </div>
+            @if (canManageSettings() && diagnosticsFor() === item.id) {
+              <app-project-diagnostics id="project-readiness" [project]="item" [registryRevision]="settings.revision"
+                [disabled]="busy()" (denied)="showError($event, true)" (conflict)="refresh(false)" />
+            }
             @for (worker of settings.workers; track worker.workerId + worker.projectId) {
               @if (worker.projectId === item.id) {
                 <div class="worker-row">

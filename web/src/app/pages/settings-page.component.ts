@@ -10,6 +10,7 @@ import { MessageModule } from 'primeng/message';
 import { TagModule } from 'primeng/tag';
 import { Observable, Subscription } from 'rxjs';
 
+import { ProjectDiagnosticsComponent } from '../components/project-diagnostics.component';
 import { AgentOptionsDto, ManagedProjectDto, ProjectDefinitionDto, RepositoryOptionDto, SettingsViewDto } from '../models/settings.dto';
 import { SettingsApiService } from '../services/settings-api.service';
 import { SessionService } from '../services/session.service';
@@ -22,13 +23,15 @@ type ProjectForm = Omit<ProjectDefinitionDto, 'minCoveragePercent' | 'maxReviewF
 
 @Component({
   selector: 'app-settings-page',
-  imports: [DatePipe, FormsModule, RouterLink, ButtonModule, InputTextModule, MessageModule, TagModule],
+  imports: [DatePipe, FormsModule, RouterLink, ButtonModule, InputTextModule, MessageModule, TagModule, ProjectDiagnosticsComponent],
   templateUrl: './settings-page.component.html',
   styleUrl: './settings-page.component.scss',
 })
 export class SettingsPageComponent implements OnInit {
   private readonly session = inject(SessionService);
   protected readonly canCreateTask = computed(() => canUseCapability(this.session.session(), 'canCreateTask'));
+  protected readonly canManageSettings = computed(() => canUseCapability(this.session.session(), 'canManageSettings'));
+  protected readonly diagnosticsFor = signal<string | null>(null);
   private readonly api = inject(SettingsApiService);
   private readonly destroy = inject(DestroyRef);
   private readonly host: ElementRef<HTMLElement> = inject(ElementRef);
@@ -80,6 +83,15 @@ export class SettingsPageComponent implements OnInit {
   readonly nextPage = signal<number | null>(null);
   readonly editing = signal(false);
   readonly rotating = signal<string | undefined>(undefined);
+
+  protected filterProjects(query: string): void {
+    this.projectSearch.set(query);
+    this.closeHiddenDiagnostics();
+  }
+
+  private closeHiddenDiagnostics(): void {
+    if (!this.visibleProjects().some(item => item.id === this.diagnosticsFor())) this.diagnosticsFor.set(null);
+  }
 
   connection = { name: '', origin: '', token: '' };
   rotationToken = '';
@@ -154,6 +166,7 @@ export class SettingsPageComponent implements OnInit {
   }
 
   startProject(project?: ManagedProjectDto, trigger?: HTMLButtonElement): void {
+    this.diagnosticsFor.set(null);
     this.projectId = project?.id;
     this.project = project ? structuredClone(project.desired) : this.emptyProject();
     this.projectTrigger = trigger;
@@ -275,6 +288,7 @@ export class SettingsPageComponent implements OnInit {
   private applyView(view: SettingsViewDto): void {
     this.view.set(view);
     if (view.projects.length < 2) this.projectSearch.set('');
+    this.closeHiddenDiagnostics();
     const session = this.session.session();
     if (session && view.agents && view.agents.status !== 'pending' &&
         canUseCapability(session, 'canRunProjectManager') !== view.agents.projectManagerEnabled) {
@@ -315,9 +329,10 @@ export class SettingsPageComponent implements OnInit {
     return error instanceof HttpErrorResponse && [401, 403].includes(error.status);
   }
 
-  private showError(error: unknown, focus = false): void {
+  protected showError(error: unknown, focus = false): void {
     if (this.accessDenied(error)) {
       this.cancelAgents();
+      this.diagnosticsFor.set(null);
       this.view.set(undefined);
       this.projectSearch.set('');
       this.editing.set(false);

@@ -1,0 +1,94 @@
+<section aria-labelledby="readiness-title" data-testid="diagnostics-panel">
+  <header>
+    <div class="summary">
+      <h4 id="readiness-title" tabindex="-1" #heading>
+        {{ (report()?.mode || pending()) === 'validate' ? 'Проверка команд' : 'Готовность проекта' }}
+        · {{ project().desired.name }} · v{{ project().revision }}
+      </h4>
+      @if (report(); as result) {
+        <p-tag [value]="result.status === 'pass' ? 'Без замечаний' : result.status === 'warn' ? 'Есть замечания' : 'Есть ошибки'"
+          [severity]="status[result.status].severity" />
+      }
+    </div>
+    @if (report(); as result) {
+      <small role="status">
+        {{ project().desired.baseBranch }} · <time [attr.datetime]="result.checkedAt">{{ result.checkedAt | date:'dd.MM.yyyy, HH:mm:ss' }}</time>
+        · Пройдено {{ overview().passed }} из {{ result.checks.length }} · Пропущено {{ overview().skipped }}
+      </small>
+    }
+  </header>
+
+  @if (pending(); as mode) {
+    <p class="progress" role="status" data-testid="diagnostics-progress">
+      <i class="pi pi-spin pi-spinner" aria-hidden="true"></i>
+      {{ mode === 'inspect' ? 'Проверяем настройки и окружение без запуска команд проекта…' : 'Проверяем команды в изоляции. Это может занять несколько минут…' }}
+    </p>
+  } @else if (message()) {
+    <p class="error" role="alert" data-testid="diagnostics-error">{{ message() }}</p>
+  } @else if (report(); as result) {
+    <p>{{ result.mode === 'inspect'
+      ? 'Команды проекта и модель не запускались. Запрос на слияние не создавался.'
+      : 'Проверка команд в изолированной копии базовой ветки без доступа к сети.' }}</p>
+    <div class="checks" data-testid="diagnostics-checks" id="readiness-checks">
+      @if (overview().compact) {
+        <button type="button" class="expand" [attr.aria-expanded]="expanded()" aria-controls="readiness-checks"
+          data-testid="diagnostics-expand" (click)="expanded.set(!expanded())">
+          <i class="pi" [class]="expanded() ? 'pi-chevron-up' : 'pi-chevron-down'" aria-hidden="true"></i>
+          {{ expanded() ? 'Свернуть список' : 'Все проверки (' + result.checks.length + ')' }}
+        </button>
+      }
+      @for (item of overview().rows; track item.id) {
+        <details [attr.data-status]="item.status" [open]="item.status === 'warn' || item.status === 'fail'">
+          <summary>
+            <i class="pi" [class]="status[item.status].icon" aria-hidden="true"></i>
+            <span>{{ item.label }}</span>
+            @if (item.durationMs != null) { <small>{{ item.durationMs }} мс</small> }
+            <b>{{ status[item.status].label }}</b>
+            <i class="pi pi-chevron-down" aria-hidden="true"></i>
+          </summary>
+          <div class="detail">
+            <p>{{ item.detail }}</p>
+            @if (item.hint) { <p class="hint">{{ item.hint }}</p> }
+          </div>
+        </details>
+      } @empty {
+        @if (!result.checks.length) { <p>Нет отдельных результатов проверок.</p> }
+      }
+    </div>
+    @if (result.mode === 'inspect' && !canValidate()) {
+      <p class="muted" data-testid="diagnostics-blocked">{{ !applied()
+        ? 'Для проверки команд включите проект и дождитесь применения текущей версии.'
+        : 'Проверка команд недоступна. Устраните указанные в отчёте препятствия и проверьте готовность заново.' }}</p>
+    }
+  }
+
+  @if (confirming()) {
+    <div class="confirmation" role="group" aria-labelledby="confirm-title" data-testid="diagnostics-confirmation"
+      (keydown.escape)="confirm(false)">
+      <h4 tabindex="-1" #prompt id="confirm-title">Запустить команды проекта «{{ project().desired.name }}» · v{{ project().revision }}?</h4>
+      <p>Исполнитель проверит локальную копию базовой ветки <strong>{{ project().desired.baseBranch }}</strong>.
+        Команды выполнятся во временной изолированной копии без сети. Изменений в GitLab не будет.</p>
+      <dl>
+        @for (command of commands(); track command.label) {
+          <dt>{{ command.label }}</dt>
+          <dd><code>{{ command.value }}</code></dd>
+        }
+      </dl>
+      <div class="action-bar">
+        <button pButton type="button" label="Запустить в изоляции" icon="pi pi-play"
+          data-testid="diagnostics-confirm" [disabled]="disabled() || !canValidate()" (click)="run('validate')"></button>
+        <button pButton type="button" label="Отмена" severity="secondary" [text]="true"
+          data-testid="diagnostics-cancel" (click)="confirm(false)"></button>
+      </div>
+    </div>
+  } @else if (!pending()) {
+    <div class="action-bar">
+      @if (canValidate()) {
+        <button pButton type="button" #validationButton label="Проверить команды в изоляции" icon="pi pi-box"
+          severity="secondary" [outlined]="true" data-testid="diagnostics-validate" [disabled]="disabled()" (click)="confirm(true)"></button>
+      }
+      <button pButton type="button" label="Проверить готовность заново" icon="pi pi-refresh"
+        severity="secondary" [text]="true" data-testid="diagnostics-repeat" [disabled]="disabled()" (click)="run('inspect')"></button>
+    </div>
+  }
+</section>

@@ -12,13 +12,15 @@ import type {
   CodexSandbox,
   TokenUsage,
 } from "../../models/types.js";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { redactSecrets } from "../../observability/redaction.js";
 import { Logger } from "../../utils/logger.js";
-import { runCommand } from "../../utils/shell.js";
+import { buildIsolatedCodexCommand, readCodexOutput } from "./isolation.js";
+import { loadExecutionIsolation } from "../../utils/executorIsolation.js";
+import { runCommand, type CommandOptions } from "../../utils/shell.js";
 import { getCodexShellEnv } from "./auth.js";
 
 const normalizeClarification = (
@@ -372,48 +374,43 @@ const isSandboxConfigOverride = (value: string): boolean => {
 };
 
 const withoutSandboxArgs = (args: readonly string[]): string[] => {
+  // The runner appends its own --sandbox. An option terminator would turn it into prompt text.
+  if (args.includes("--")) {
+    throw new Error("Cannot enforce the Codex sandbox with a -- argument separator.");
+  }
+  const overridesPolicy = (value: string): boolean => {
+    if (isSandboxConfigOverride(value)) return true;
+    // Inspect TOML keys only. Values such as model_provider="sandboxed-local" are unrelated.
+    const key = value.split("=", 1)[0]!.replace(/["'\s]/g, "").replace(/-/g, "_").toLowerCase();
+    return /(^|\.)(sandbox(?:_\w+)?|permissions|default_permissions|approval_policy|approvals_reviewer|shell_environment_policy|mcp_servers|hooks)(\.|$)/.test(key)
+      || /^profiles(?:\.[^.]+)?$/.test(key);
+  };
   const filtered: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === undefined) {
       continue;
     }
-    if (arg === "--sandbox" || arg === "-s") {
-      index += 1;
+    if (/^(?:--sandbox|-s|--add-dir|--remote|--remote-auth-token-env)(?:=|$)/.test(arg)) {
+      if (!arg.includes("=") && !args[index + 1]?.startsWith("-")) index += 1;
       continue;
     }
     if (
-      arg.startsWith("--sandbox=") ||
-      arg.startsWith("-s=") ||
-      arg === "--dangerously-bypass-approvals-and-sandbox"
+      arg.startsWith("-s") ||
+      /^--(?:yolo|full-auto|approve-for-me|trust|dangerously-bypass-approvals-and-sandbox|dangerously-bypass-hook-trust)(?:=|$)/.test(arg)
     ) {
       continue;
     }
     if (arg === "--config" || arg === "-c") {
       const value = args[index + 1];
-      if (value !== undefined && isSandboxConfigOverride(value)) {
-        index += 1;
-        continue;
-      }
-      filtered.push(arg);
-      if (value !== undefined) {
-        filtered.push(value);
-        index += 1;
-      }
+      if (value === undefined || value.startsWith("-")) continue;
+      index += 1;
+      if (!overridesPolicy(value)) filtered.push(arg, value);
       continue;
     }
-    if (
-      arg.startsWith("--config=") &&
-      isSandboxConfigOverride(arg.slice("--config=".length))
-    ) {
-      continue;
-    }
-    if (
-      arg.startsWith("-c=") &&
-      isSandboxConfigOverride(arg.slice("-c=".length))
-    ) {
-      continue;
-    }
+    // Clap accepts both -ckey=value and -c=key=value.
+    const inline = /^(?:--config=|-c=?)(.*)$/s.exec(arg);
+    if (inline && overridesPolicy(inline[1]!)) continue;
     filtered.push(arg);
   }
   return filtered;
@@ -720,9 +717,6 @@ export class CliCodexRunner implements CodexRunner {
       "--json",
       "--output-last-message",
       lastMessagePath,
-      "--base",
-      review.baseBranch,
-      "--uncommitted",
     ];
 
     const title = review.title?.trim();
@@ -745,6 +739,9 @@ export class CliCodexRunner implements CodexRunner {
   }
 
   private async execute(input: CommandInput): Promise<CodexExecution> {
+    if (input.mode === "resume" && (!input.threadId?.trim() || input.threadId.trimStart().startsWith("-"))) {
+      throw new Error("Invalid Codex thread ID.");
+    }
     const tempDir = await mkdtemp(join(tmpdir(), "codex-runner-"));
     const lastMessagePath = join(tempDir, "last-message.txt");
     const outputSchemaPath = await writeOutputSchemaFile(tempDir, input.outputSchema);
@@ -771,13 +768,22 @@ export class CliCodexRunner implements CodexRunner {
     }, this.config.codexProgressLogIntervalMs);
     heartbeat.unref?.();
     try {
+      const isolated = (this.config.executionIsolation ?? loadExecutionIsolation()).mode === "bubblewrap";
+      const readOnly = input.mode === "review" || input.sandbox === "read-only" || this.config.codexSandbox === "read-only";
+      const sandbox = isolated ? (readOnly ? "read-only" : "workspace-write") : input.sandbox;
       const args =
         input.mode === "review" && input.review
           ? this.buildReviewArgs(lastMessagePath, input.review, outputSchemaPath)
-          : this.buildBaseArgs(lastMessagePath, input.sandbox, input.model, outputSchemaPath);
-      const codexCliArgs = input.sandbox
+          : this.buildBaseArgs(lastMessagePath, sandbox, input.model, outputSchemaPath);
+      const codexCliArgs = sandbox
         ? withoutSandboxArgs(this.config.codexCliArgs)
         : this.config.codexCliArgs;
+      if (isolated) {
+        // exec review accepts the sandbox as an exec option, before its subcommand.
+        if (input.mode === "review") args.splice(1, 0, "--sandbox", "read-only");
+        codexCliArgs.push("-c", "sandbox_workspace_write.network_access=false", "-c", 'shell_environment_policy.inherit="none"',
+          "-c", 'shell_environment_policy.set={PATH="/usr/local/bin:/usr/bin:/bin",HOME="/tmp/home",LANG="C.UTF-8"}');
+      }
       if (input.mode === "resume" && input.threadId) {
         args.push("resume");
         appendImageArgs(args, input.imagePaths);
@@ -791,11 +797,14 @@ export class CliCodexRunner implements CodexRunner {
         mode: input.mode,
       });
 
-      const process = await runCommand({
+      const command: CommandOptions = {
         command: this.config.codexCliCommand,
         args: [...codexCliArgs, ...args],
         cwd: this.config.repoPath,
-        stdin: input.prompt,
+        // CLI review selectors --base and --uncommitted exclude each other and a custom prompt.
+        stdin: input.review
+          ? `Compare with base ${JSON.stringify(input.review.baseBranch)} and include all uncommitted changes.\n${input.prompt}`
+          : input.prompt,
         env: getCodexShellEnv(this.config),
         timeoutMs: this.config.codexTimeoutMs,
         onStdoutChunk: (chunk) => {
@@ -818,7 +827,10 @@ export class CliCodexRunner implements CodexRunner {
             });
           });
         },
-      });
+      };
+      const process = await runCommand(isolated ? await buildIsolatedCodexCommand(command, {
+        readOnly, output: tempDir, images: input.imagePaths,
+      }) : command);
       flushRemainders(
         jsonlState,
         this.logger,
@@ -838,7 +850,7 @@ export class CliCodexRunner implements CodexRunner {
           timeout: formatSeconds(this.config.codexTimeoutMs),
         });
       }
-      const finalMessage = await readFile(lastMessagePath, "utf8").catch(() => "");
+      const finalMessage = await readCodexOutput(lastMessagePath).catch(() => "");
       const clarification = extractClarification(
         finalMessage,
         this.config.codexQuestionMarker,

@@ -1,6 +1,14 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { describe, expect, it, vi } from "vitest";
 
+import { buildTelegramAssistantCodexRuntimeConfig } from "../src/app.js";
+import { loadConfig } from "../src/config.js";
 import { TelegramAssistantCodexService } from "../src/domain/telegramAssistant/index.js";
+import { CliCodexRunner } from "../src/integrations/codex/runner.js";
+import { Logger } from "../src/utils/logger.js";
 
 describe("TelegramAssistantCodexService", () => {
   it("answers project questions through a read-only initial Codex run", async () => {
@@ -133,7 +141,7 @@ describe("TelegramAssistantCodexService", () => {
     expect(runInitial).toHaveBeenCalledWith(
       expect.stringContaining("answer as the Telegram account owner"),
       undefined,
-      { sandbox: "danger-full-access" },
+      { sandbox: "read-only" },
     );
     expect(runResume).not.toHaveBeenCalled();
   });
@@ -170,9 +178,65 @@ describe("TelegramAssistantCodexService", () => {
       "thread_dt_1",
       expect.stringContaining("Current Telegram message"),
       undefined,
-      { sandbox: "danger-full-access" },
+      { sandbox: "read-only" },
     );
     expect(runInitial).not.toHaveBeenCalled();
+  });
+
+  it("keeps Digital Twin read-only through the CLI for initial, resume and invalid stored thread IDs", async () => {
+    const root = await mkdtemp(join(tmpdir(), "telegram-twin-"));
+    try {
+      const stub = join(root, "codex.cjs");
+      await writeFile(stub, [
+        "const fs = require('node:fs');",
+        "const args = process.argv.slice(2);",
+        "fs.readFileSync(0, 'utf8');",
+        "fs.appendFileSync('calls.jsonl', JSON.stringify(args) + '\\n');",
+        "fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], 'Ответ');",
+        "console.log(JSON.stringify({ type: 'thread.started', thread_id: 'thread-digital-twin' }));",
+      ].join("\n"));
+      const config = loadConfig({
+        NODE_ENV: "test", TASK_TRACKER_PROVIDER: "internal", TASK_TRACKER_STORAGE: "memory",
+        TASK_INTAKE_MODE: "standalone", YANDEX_SYNC_ENABLED: "false",
+        GITLAB_URL: "https://gitlab.example.com", GITLAB_TOKEN: "test", GITLAB_PROJECT_ID: "1",
+        MAX_FIX_ATTEMPTS: "2", WORKER_ID: "telegram-test", REPO_PATH: root,
+        TELEGRAM_ASSISTANT_ENABLED: "true", TELEGRAM_ASSISTANT_BOT_TOKEN: "test",
+        TELEGRAM_DIGITAL_TWIN_ENABLED: "true", CODEX_SANDBOX: "danger-full-access",
+      });
+      const runtime = buildTelegramAssistantCodexRuntimeConfig({
+        ...config,
+        codexCliCommand: process.execPath,
+        codexCliArgs: [stub, "--dangerously-bypass-approvals-and-sandbox"],
+        codexExecArgs: ["--sandbox=workspace-write", "-c", 'sandbox_mode="danger-full-access"'],
+      }, config.telegramAssistant!);
+      const service = new TelegramAssistantCodexService({
+        codex: new CliCodexRunner(runtime, new Logger()), maxContextChars: 2000, timeoutSeconds: 30,
+      });
+      const input = {
+        sessionKey: "business:bc_1:777", inboundText: "Привет", ownerStylePrompt: "",
+        personaProfileVersion: "default", sources: [], recentMessages: [], now: "2026-06-15T00:00:00.000Z",
+      };
+      const initial = await service.answerAsDigitalTwin(input);
+      expect(initial.threadId).toBe("thread-digital-twin");
+      const resumed = await service.answerAsDigitalTwin({ ...input, threadId: initial.threadId });
+      expect(resumed.startedNewThread).toBe(false);
+      const reset = await service.answerAsDigitalTwin({ ...input, threadId: "--last" });
+      expect(reset).toMatchObject({ startedNewThread: true, resumedThreadFailed: true });
+
+      const calls = (await readFile(join(root, "calls.jsonl"), "utf8")).trim().split("\n")
+        .map(line => JSON.parse(line) as string[]);
+      expect(calls).toHaveLength(3);
+      for (const args of calls) {
+        expect(args.filter(arg => arg === "--sandbox")).toHaveLength(1);
+        expect(args[args.indexOf("--sandbox") + 1]).toBe("read-only");
+        expect(args.join(" ")).not.toMatch(/--last|danger-full-access|workspace-write|--dangerously-bypass/);
+      }
+      expect(calls[0]).not.toContain("resume");
+      expect(calls[1]?.slice(-4)).toEqual(["--sandbox", "read-only", "resume", initial.threadId]);
+      expect(calls[2]).not.toContain("resume");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("falls back to a fresh digital twin thread when resume fails", async () => {
@@ -210,11 +274,13 @@ describe("TelegramAssistantCodexService", () => {
       resumedThreadFailed: true,
     });
 
-    expect(runResume).toHaveBeenCalledOnce();
+    expect(runResume).toHaveBeenCalledWith(
+      "thread_dt_missing", expect.stringContaining("Never call tools"), undefined, { sandbox: "read-only" },
+    );
     expect(runInitial).toHaveBeenCalledWith(
       expect.stringContaining("Recovery summary"),
       undefined,
-      { sandbox: "danger-full-access" },
+      { sandbox: "read-only" },
     );
   });
 
@@ -225,14 +291,14 @@ describe("TelegramAssistantCodexService", () => {
         _threadId: string,
         _prompt: string,
         _observer: undefined,
-        _options: { sandbox: "danger-full-access" },
+        _options: { sandbox: "read-only" },
       ) => new Promise<never>((_resolve, reject) => {
         setTimeout(() => reject(new Error("thread not found")), 900);
       }));
       const runInitial = vi.fn((
         _prompt: string,
         _observer: undefined,
-        _options: { sandbox: "danger-full-access" },
+        _options: { sandbox: "read-only" },
       ) => new Promise<never>(() => undefined));
       const service = new TelegramAssistantCodexService({
         codex: { runInitial, runResume },

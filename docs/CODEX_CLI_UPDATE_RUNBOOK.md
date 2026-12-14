@@ -48,7 +48,7 @@ npm run build
 | Продолжение задачи | Событие `thread.started` содержит строку `thread_id`. Воркер передаёт её в `exec … resume`. И новый запуск, и продолжение поддерживают `--image`. |
 | Лимиты и ошибки | В `turn.completed.usage` доступны `input_tokens`, `output_tokens` и при наличии `cached_input_tokens`. Воркер распознаёт ошибку CLI, таймаут и пустой ответ. |
 | [Независимое ревью](../src/domain/independentReviewer.ts) | В новой сессии `exec` работают `--sandbox read-only` и `--output-schema`. Проверьте выбранную для агента модель. |
-| Самопроверка в Yandex | `exec review` принимает вместе `--base` и `--uncommitted`, параметры `--json`, `--output-last-message`, `--skip-git-repo-check`, `--ephemeral` и ввод через `-`. Проверьте также `--title`, `--model` и `--output-schema`, если они передаются. |
+| Самопроверка в Yandex | `exec review` принимает параметры `--json`, `--output-last-message`, `--skip-git-repo-check`, `--ephemeral` и ввод через `-`. Базовая ветка и незакоммиченные изменения задаются в инструкции. Флаги `--base` и `--uncommitted` несовместимы друг с другом и с инструкцией. Проверьте также `--title`, `--model` и `--output-schema`, если они передаются. |
 
 Если задан `CODEX_PROFILE`, проверьте, как целевая версия читает профиль из `CODEX_HOME` контейнера. Сначала испытайте конфигурацию в тестовом томе. Успешная проверка справки не гарантирует, что CLI примет комбинацию аргументов или загрузит настройки профиля.
 

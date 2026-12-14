@@ -115,6 +115,8 @@
 | `CODEX_CLI_COMMAND`, `CODEX_CLI_ARGS_JSON`, `CODEX_EXEC_ARGS_JSON` | По умолчанию `codex` и два пустых JSON-массива строк. Первый набор аргументов идёт до `exec`, второй задаёт параметры `exec`. Исключите секреты из аргументов. |
 | `CODEX_MODEL`, `CODEX_PROFILE` | Не заданы. Модель и профиль CLI можно закрепить явно. |
 | `CODEX_ECONOMY_MODEL`, `CODEX_TOKEN_BUDGET` | Не заданы. Модель для простых изменений и лимит на запуск от 1 до 1 000 000 000 токенов. [Порядок учёта расхода](VALIDATION_POLICY.md#бюджет-агентов). |
+| `WORKER_EXECUTION_ISOLATION` | `process` по умолчанию. `bubblewrap` включает [изоляцию на Linux](EXECUTION_ENVIRONMENT.md#изоляция-исполнителей), отдельные клоны задач Managed и пробные проверки по запросу администратора. |
+| `WORKER_COMMAND_TIMEOUT_SECONDS` | Тайм-аут каждой изолированной команды проекта. Целое число от 1 до 3600, по умолчанию 300. Для Codex действует собственный тайм-аут. |
 | `CODEX_SANDBOX` | В env/fleet по умолчанию `danger-full-access`, в managed — `workspace-write`. Для реализации предпочтите `workspace-write`. Для анализа доступен `read-only`. |
 | `CODEX_TIMEOUT_SECONDS`, `CODEX_PROGRESS_LOG_INTERVAL_SECONDS` | На один процесс отводится 1800 секунд, период сообщений о ходе работы — 30 секунд. |
 | `CODEX_LOG_FULL_EVENTS`, `CODEX_QUESTION_MARKER` | По умолчанию `false` и `AI_QUESTION:`. Полные события могут содержать исходный код и чувствительные данные. |
@@ -122,7 +124,7 @@
 | `INDEPENDENT_REVIEWER_ENABLED` | По умолчанию `false`. Включает [независимое ревью до отправки в GitLab](VALIDATION_POLICY.md#независимое-ревью-перед-отправкой-в-gitlab). В managed переключатель находится в общих настройках. |
 | `CODEX_SELF_REVIEW_ENABLED`, `CODEX_SELF_REVIEW_MAX_FIX_ATTEMPTS` | Отдельная самопроверка `codex exec review` в прямом процессе Yandex. По умолчанию выключена, лимит исправлений — 1. |
 
-[Дочерние процессы](EXECUTION_ENVIRONMENT.md) получают раздельные наборы переменных. Для дополнительных имён используйте `WORKER_PROJECT_ENV_ALLOWLIST`, `WORKER_CODEX_ENV_ALLOWLIST` или `WORKER_GIT_ENV_ALLOWLIST`. Список задаётся через запятую, без масок и значений. Зарезервированные переменные, включая токены GitLab, трекера и Telegram, передавать через эти списки запрещено. Пример есть в [config/execution-environment.env.example](../config/execution-environment.env.example).
+[Дочерние процессы](EXECUTION_ENVIRONMENT.md) получают раздельные наборы переменных. В режиме `process` для дополнительных имён используйте `WORKER_PROJECT_ENV_ALLOWLIST`, `WORKER_CODEX_ENV_ALLOWLIST` или `WORKER_GIT_ENV_ALLOWLIST`. Список задаётся через запятую, без масок и значений. Зарезервированные переменные, включая токены GitLab, трекера и Telegram, передавать через эти списки запрещено. Пример есть в [config/execution-environment.env.example](../config/execution-environment.env.example).
 
 Ограничение окружения не изолирует файловую систему, `HOME`, сеть и сокеты. Команды проекта работают через оболочку вне песочницы Codex. Разделяйте доверенные и непроверенные проекты, каталоги с секретами и рабочие копии.
 
@@ -273,14 +275,14 @@ TASK_TRACKER_HUMAN_AUTH_MODE=localhost
 
 ### Автоматизация профиля и цифровой двойник
 
-Обе функции по умолчанию выключены. **[Цифровой двойник](../src/domain/telegramAssistant/assistantCodex.ts) запрашивает `danger-full-access` и при старте, и при продолжении сеанса Codex.** Флаг `TELEGRAM_DIGITAL_TWIN_FULL_ACCESS=false` не обеспечивает изоляцию. Используйте отдельную защищённую среду. До включения согласуйте с владельцем доступ, право `can_reply`, сроки хранения и аудит. Проверяйте отдельно возможность автоматического ответа от имени владельца. [Правила создания задач через Telegram](TELEGRAM_TASK_INTAKE.md).
+Обе функции по умолчанию выключены. **[Цифровой двойник](../src/domain/telegramAssistant/assistantCodex.ts) запрашивает только `read-only` при запуске, продолжении и восстановлении сеанса Codex.** Изолируйте файлы, секреты и сеть. До включения согласуйте с владельцем доступ, право `can_reply`, сроки хранения и аудит. Проверяйте отдельно возможность автоматического ответа от имени владельца. [Правила создания задач через Telegram](TELEGRAM_TASK_INTAKE.md).
 
 | Параметр | Значение по умолчанию |
 | --- | --- |
 | `TELEGRAM_PROFILE_AUTOMATION_ENABLED`, `TELEGRAM_PROFILE_AUTOMATION_AUTO_REPLY_ENABLED` | Оба `false`. |
 | `TELEGRAM_PROFILE_AUTOMATION_REQUIRE_OWNER_APPROVAL`, `TELEGRAM_PROFILE_AUTOMATION_PROJECT_QA_ENABLED` | Подтверждение владельца включено, ответы по проекту выключены. |
 | `TELEGRAM_PROFILE_AUTOMATION_ALLOWED_OWNER_IDS`, `TELEGRAM_PROFILE_AUTOMATION_ALLOWED_CHAT_IDS`, `TELEGRAM_PROFILE_AUTOMATION_MAX_MESSAGE_AGE_SECONDS` | Пустые списки и 300 секунд. |
-| `TELEGRAM_DIGITAL_TWIN_ENABLED`, `TELEGRAM_DIGITAL_TWIN_AUTO_REPLY_ENABLED`, `TELEGRAM_DIGITAL_TWIN_FULL_ACCESS` | Цифровой двойник выключен. Для автоответа и полного доступа конфигурация по умолчанию задаёт `true`. Запрос полного доступа в коде не зависит от последнего флага. |
+| `TELEGRAM_DIGITAL_TWIN_ENABLED`, `TELEGRAM_DIGITAL_TWIN_AUTO_REPLY_ENABLED`, `TELEGRAM_DIGITAL_TWIN_FULL_ACCESS` | По умолчанию `false`, `true`, `false`. Удалите устаревший флаг полного доступа или задайте `false`. При включённом двойнике значение `true` вызывает ошибку конфигурации, при выключенном игнорируется. |
 | `TELEGRAM_DIGITAL_TWIN_SESSION_TTL_DAYS`, `TELEGRAM_DIGITAL_TWIN_SUMMARY_REFRESH_MESSAGE_INTERVAL`, `TELEGRAM_DIGITAL_TWIN_MAX_RECENT_MESSAGES` | 0 дней, обновление сводки каждые 20 сообщений, до 20 последних сообщений. |
 | `TELEGRAM_DIGITAL_TWIN_CODEX_TIMEOUT_SECONDS` | 120 секунд. |
 | `TELEGRAM_DIGITAL_TWIN_REDACTED_RETENTION_DAYS`, `TELEGRAM_DIGITAL_TWIN_FULL_TEXT_RETENTION_DAYS` | 30 и 0 дней соответственно. |

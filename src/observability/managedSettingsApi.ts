@@ -14,6 +14,13 @@ export const handleManagedSettingsRequest = async (
   }
   if (!["POST", "PUT"].includes(method)) throw new SettingsError(405, "Метод не поддерживается.");
   const body = object(input); const expected = revision(body.expectedRevision);
+  const diagnostics = route.match(/^\/settings\/projects\/([^/]+)\/diagnostics$/);
+  if (method === "POST" && diagnostics) {
+    if (Object.keys(body).some(key => key !== "expectedRevision" && key !== "mode")) {
+      throw new SettingsError(400, "Для диагностики нужны только версия настроек и режим.");
+    }
+    return { status: 200, body: await service.diagnostics(diagnostics[1]!, body.mode, expected) };
+  }
   let status = 200;
   if (method === "PUT" && route === "/settings/agents") {
     await service.saveAgents(body, expected, actor);

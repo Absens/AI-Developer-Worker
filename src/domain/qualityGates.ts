@@ -19,6 +19,8 @@ import type {
 import { runQaScenarios, type QaSession } from "./qaScenarios.js";
 import { runVisualQa, type VisualQaOptions } from "./visualQa.js";
 import type { Logger } from "../utils/logger.js";
+import { withProjectSnapshot } from "../integrations/projectCommands.js";
+import { loadExecutionIsolation } from "../utils/executorIsolation.js";
 import { runShellCommand } from "../utils/shell.js";
 
 export type QualityGateCommandRunner = (
@@ -364,6 +366,14 @@ export const runQualityGates = async (
   config: AppConfig,
   options: QualityGateRunOptions,
 ): Promise<QualityGateResult[]> => {
+  const policy = config.executionIsolation ?? loadExecutionIsolation();
+  if (!options.commandRunner && policy.mode === "bubblewrap") {
+    // All gates see the same build and coverage artifacts. Never copy changes back to the checkout.
+    return withProjectSnapshot(options.cwd, (cwd, commandRunner) => runQualityGates(
+      { ...config, repoPath: cwd, coverageReportWorkspaceOnly: true },
+      { ...options, cwd, commandRunner },
+    ), policy);
+  }
   const commandRunner = options.commandRunner ?? runShellCommand;
   const results: QualityGateResult[] = [];
   let failedGate: QualityGateResult | undefined;

@@ -36,6 +36,8 @@ services:
       CODEX_HOME: /codex-home
       CODEX_SANDBOX: workspace-write
       CODEX_API_KEY: ${CODEX_API_KEY:-}
+      WORKER_EXECUTION_ISOLATION: ${WORKER_EXECUTION_ISOLATION:-process}
+      WORKER_COMMAND_TIMEOUT_SECONDS: ${WORKER_COMMAND_TIMEOUT_SECONDS:-300}
       WORKER_ID: managed-worker-1
     volumes:
       - ai-dialogues:/ai-dialogues
