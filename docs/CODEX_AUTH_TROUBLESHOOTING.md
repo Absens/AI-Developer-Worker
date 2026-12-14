@@ -1,66 +1,68 @@
-# Ошибки авторизации Codex в Docker
+# Авторизация Codex в Docker
 
-Этот runbook помогает устранить ошибку:
+Если воркер сообщает `Codex CLI is not authenticated` или `refresh_token_reused`, сначала определите способ входа и том, который использует именно этот воркер. Установка Codex и действующая сессия на хосте для Docker не требуются.
 
-```text
-Your access token could not be refreshed because your refresh token was already used.
-code: refresh_token_reused
-```
+| Режим | Где находятся настройки | Где сохраняется вход |
+| --- | --- | --- |
+| Managed | `.env.managed` и `compose.managed.yaml` | `managed-codex:/codex-home` |
+| env/fleet | `.env` и `compose.yaml` | `codex-home:/codex-home` |
+| Прямой `docker run` | Параметры запуска контейнера | Том, смонтированный в `CODEX_HOME` |
 
-## Почему так происходит
+Compose добавляет к имени тома префикс проекта. Используйте тот же каталог и параметр `-p`, с которым запускали установку. Том `codex-home`, созданный вручную, обычно отличается от тома `<проект>_codex-home`.
 
-OAuth refresh-токены Codex ротируются: использованный токен заменяется новым. Если хостовый Codex и контейнер скопировали одинаковое состояние `auth.json`, одна из сред может попытаться повторно применить уже использованный refresh-токен.
+## Что проверяет воркер
 
-**Правило:** у каждого постоянно работающего Codex-окружения должен быть свой `CODEX_HOME` и собственный вход. Не используйте общий `auth.json` между параллельно работающими средами.
+- В env/fleet воркер проверяет авторизацию перед началом цикла задач. Автоматический вход в браузере не выполняется.
+- В Managed интерфейс может открыться без авторизации Codex. При проверке проекта выполняются `codex --version` и, для сохранённой сессии, `codex login status`. На каждую команду отведено 15 секунд.
+- При непустом `CODEX_API_KEY` [обычная проверка](../src/integrations/codex/auth.ts) и [проверка Managed](../src/domain/settings/executorReadiness.ts) пропускают `login status`. Эти проверки не обращаются к модели и не подтверждают действительность ключа, квоту или доступ к выбранной модели. Один `OPENAI_API_KEY` не отключает проверку сессии.
 
-## Исправление для Docker Compose
+## Повторный вход через браузер
 
-1. Остановите воркер, **не удаляя тома PostgreSQL**:
+При `refresh_token_reused` клиент пытается обновить сессию уже использованным токеном. Это возможно, если хост и контейнер получили копии одного `auth.json`. Для каждой независимо работающей установки выделите отдельный доступный на запись `CODEX_HOME` и выполните вход заново.
 
-```powershell
-docker compose down
-docker volume ls
-```
+1. Дождитесь завершения активной задачи. Остановите воркер и другие процессы, использующие тот же том. Не удаляйте том или `auth.json`. Команда `down -v` удалит и базу задач.
+2. Если выбран вход через браузер, оставьте `CODEX_API_KEY` пустым. Для env/fleet задайте `HOST_CODEX_HOME` как абсолютный путь к пустой папке. Иначе при отсутствии `/codex-home/auth.json` [скрипт запуска](../scripts/docker-entrypoint.sh) может скопировать из `/host-codex` все файлы, включая настройки и авторизацию хоста.
+3. Выберите один блок команд ниже. Для первого входа без старой сессии пропустите `logout`. Эта команда сбрасывает сохранённый вход. Если сессия была общей, на хосте тоже может потребоваться повторный вход. Не передавайте код устройства, ссылку входа или содержимое `auth.json` другим людям.
 
-2. Определите том для `codex-home`. Имя зависит от каталога Compose (например, `developer_codex-home`). Удалять том можно только если вы готовы повторно авторизовать Codex и убедились, что в нём нет нужных данных. Не запускайте `docker compose down -v`: это затронет и базу задач.
-
-3. Предпочтительный вариант — выполнить вход непосредственно в выделенном Docker volume:
-
-```powershell
-docker compose build worker
-docker compose run --rm --entrypoint codex worker login --device-auth
-docker compose run --rm --entrypoint codex worker login status
-```
-
-`--entrypoint codex` предотвращает повторное копирование авторизации хоста при входе. Если в томе сохранился конфликтующий `auth.json`, удалите **только соответствующий auth-файл или выделенный том Codex** после остановки воркера и повторите вход.
-
-4. После успешного `login status`:
-
-```powershell
-docker compose up --build
-```
-
-## Отдельный том при использовании docker run
-
-```powershell
-docker volume create codex-home
-docker run --rm -it --entrypoint codex -e CODEX_HOME=/codex-home -v "codex-home:/codex-home" ai-developer-worker login --device-auth
-docker run --rm --entrypoint codex -e CODEX_HOME=/codex-home -v "codex-home:/codex-home" ai-developer-worker login status
-```
-
-Воркер необходимо запускать с **тем же** томом `codex-home`. Не запускайте две конкурирующие сессии Codex с одним томом.
-
-## Что не рекомендуется
-
-Постоянный прямой mount хостового `~/.codex` в контейнер и однократное копирование хостового `auth.json` при продолжающемся использовании Codex на хосте могут вызывать повторное использование refresh-токена.
-
-Для диагностики проверьте `docker ps`, `docker volume ls`, актуальное значение `CODEX_HOME` и отсутствие параллельных воркеров, делящих один auth state.
-
-Альтернативный вариант — авторизация через API-ключ согласно поддерживаемому контракту установленной версии CLI:
+### Managed
 
 ```bash
-printenv OPENAI_API_KEY | codex login --with-api-key
+docker compose --env-file .env.managed -f compose.managed.yaml stop worker
+docker compose --env-file .env.managed -f compose.managed.yaml run --rm --no-deps --entrypoint codex worker logout
+docker compose --env-file .env.managed -f compose.managed.yaml run --rm --no-deps --entrypoint codex worker login --device-auth
+docker compose --env-file .env.managed -f compose.managed.yaml run --rm --no-deps --entrypoint codex worker login status
 ```
 
-Не публикуйте значение ключа в логах, документации и MR. Подробнее о запуске — [Docker](LOCAL_DOCKER_RUN.md).
+После успешной проверки запустите `docker compose --env-file .env.managed -f compose.managed.yaml up -d worker` и повторите проверку проекта в [настройках](MANAGED_SETTINGS.md).
 
+### env/fleet
+
+```bash
+docker compose stop worker
+docker compose run --rm --no-deps --entrypoint codex worker logout
+docker compose run --rm --no-deps --entrypoint codex worker login --device-auth
+docker compose run --rm --no-deps --entrypoint codex worker login status
+```
+
+Параметр `--entrypoint codex` обходит копирование файлов с хоста. Параметр `--no-deps` позволяет проверить вход без запуска PostgreSQL и миграций. После успешного `login status` возобновите постоянную работу командой `docker compose up -d worker` или выполните [один цикл](LOCAL_DOCKER_RUN.md).
+
+### Прямой запуск без Compose
+
+Пример для образа `ai-developer-worker` и отдельного тома `codex-home`. Для действующей установки подставьте имя её образа и тома. При конфликте сессии сначала выполните первую команду с `logout` вместо `login --device-auth`. Запускайте воркер с тем же монтированием и `CODEX_HOME`.
+
+```bash
+docker run --rm -it --entrypoint codex -e CODEX_HOME=/codex-home -v codex-home:/codex-home ai-developer-worker login --device-auth
+docker run --rm --entrypoint codex -e CODEX_HOME=/codex-home -v codex-home:/codex-home ai-developer-worker login status
+```
+
+## Если используется API-ключ
+
+Для штатных файлов Compose задайте `CODEX_API_KEY` в закрытом `.env.managed` для Managed или `.env` для env/fleet. В Managed проверьте, что одноимённая переменная оболочки не подменяет значение из файла. После замены ключа пересоздайте контейнер командой `up -d worker` своего режима. Обычный `restart` не обновляет переменные окружения.
+
+Если требуется сохранить ключ через CLI, проверьте поддержку `login --with-api-key` в установленной версии. В Bash при уже заданном через хранилище секретов `OPENAI_API_KEY` передайте его через стандартный ввод. Пример для выделенного тома env/fleet с остановленным воркером.
+
+```bash
+printenv OPENAI_API_KEY | docker compose run --rm --no-deps -T --entrypoint codex worker login --with-api-key
+```
+
+Не подставляйте ключ непосредственно в команду. Не публикуйте полный вывод `docker inspect`, `docker compose config`, переменные окружения или файлы сессии. Если авторизация успешна, но запросы завершаются по таймауту, проверьте [доступ к провайдеру и настройки CLI](CODEX_CLI_UPDATE_RUNBOOK.md).

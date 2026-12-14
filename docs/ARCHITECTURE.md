@@ -1,162 +1,124 @@
 # Архитектура AI Developer Worker
 
-**Managed mode:** при `MANAGED_SETTINGS_ENABLED=true` bootstrap и runtime находятся в `src/managedApplication.ts`, настройки проектов — в PostgreSQL. UI работает без исходного repository profile; действуют отдельные границы первого выпуска. См. [MANAGED_SETTINGS.md](MANAGED_SETTINGS.md). Описание env/fleet ниже остаётся для прежнего режима.
+Воркер получает инженерную задачу из Yandex Tracker или внутреннего трекера, запускает Codex CLI в рабочей копии целевого проекта, проверяет изменения и публикует ветку с merge request (MR) в GitLab. Внутренний трекер связывает задачу с ревизиями, проверками, результатом слияния и решением человека.
 
-Этот документ описывает **текущие** модули, runtime-режимы и поток данных проекта. Для установки и эксплуатации используйте [указатель документации](README.md). Отдельные исторические планы в `docs/superpowers/` не гарантируют фактической реализации.
-
-## Назначение и границы
-
-`AI-Developer-Worker` — Node.js/TypeScript-воркер для задач инженерной разработки. Он получает задачу из Yandex Tracker или собственного internal task tracker, анализирует её с помощью Codex CLI, изменяет целевой git checkout, выполняет настроенные проверки и создаёт GitLab merge request.
-
-Дополнительные компоненты: внутренний PostgreSQL-трекер, мост импорта Yandex, HTTP API/observability, Angular-консоль, Telegram Assistant и Project Manager Agent. **Здесь нет полнофункционального корпоративного MCP-шлюза, автоматического деплоя по merge или общего Sentry/BugLens intake** — эти функции требуют отдельной разработки.
-
-Исследование конкурентов Wildberries/Ozon удалено из `main`, исходная реализация доступна в архивной ветке `archive/competitor-research-2026`.
+Для установки используйте [указатель документации](README.md). Материалы в `docs/superpowers/` описывают планы и историю разработки.
 
 ## Точки входа
 
-| Компонент | Назначение |
+| Модуль | Ответственность |
 | --- | --- |
-| `src/index.ts` | Создание приложения, запуск preflight-only или основного runtime |
-| `src/app.ts` | Composition root: конфигурация, адаптеры, observability, cleanup, Telegram, Project Manager |
-| `src/config.ts` | Парсер `.env` и fleet YAML, значения по умолчанию, проверка совместимости |
-| `src/preflight.ts` | Однократная проверка окружения без обработки задач |
-| `scripts/internal-tracker-migrate.ts` | Миграции PostgreSQL |
-| `web/` | Angular-консоль (отдельный build) |
+| [src/index.ts](../src/index.ts) | Выбор режима, запуск приложения или только preflight |
+| [src/app.ts](../src/app.ts) | Сборка приложения из переменных окружения и профилей Fleet, общий жизненный цикл служб |
+| [src/managedApplication.ts](../src/managedApplication.ts) | Реестр подключений и проектов, активация настроек, рабочие копии Managed |
+| [src/config.ts](../src/config.ts) | Разбор окружения, JSON или YAML, значения по умолчанию, конфигурация проекта |
+| [src/preflight.ts](../src/preflight.ts) | Запуск с `WORKER_PREFLIGHT_ONLY=true` |
+| [scripts/internal-tracker-migrate.ts](../scripts/internal-tracker-migrate.ts) | Миграции PostgreSQL вне Managed |
+| [web/](../web/README.md) | Angular-консоль с отдельной сборкой |
 
-Запуск в разработке: `npm run dev`. Сборка backend: `npm run build`, затем `npm run start`. Команды интерфейса — в [web/README.md](../web/README.md).
+Для разработки нужны Node.js 22 или новее, `npm ci` и `npm run dev`. Команды `dev` и `preflight` читают `.env`. После `npm run build` команда `npm run start` запускает `dist/index.js` с окружением процесса.
 
 ## Режимы исполнения
 
-| Условие | Оркестратор | Источник состояния |
+| Конфигурация | Оркестратор | Источник состояния |
 | --- | --- | --- |
-| `TASK_TRACKER_PROVIDER=yandex`, без fleet-файла | `WorkerOrchestrator` | Статусы и структурированные комментарии Yandex Tracker |
-| `TASK_TRACKER_PROVIDER=internal`, без fleet-файла | `InternalWorkerOrchestrator` | Внутренний трекер, обычно PostgreSQL |
-| `TASK_TRACKER_PROVIDER=yandex` + `WORKER_CONFIG_FILE` | `FleetOrchestrator` | Yandex с профилями нескольких репозиториев |
-| `TASK_TRACKER_PROVIDER=internal` + `WORKER_CONFIG_FILE` | `InternalWorkerOrchestrator` с несколькими contexts | Internal tracker + repository profiles |
-| `WORKER_PREFLIGHT_ONLY=true` | `PreflightService` | Только проверки |
+| `MANAGED_SETTINGS_ENABLED=true` | `ManagedRuntime` вызывает `InternalWorkerOrchestrator` для каждого доступного активного проекта | PostgreSQL, внутренний трекер и реестр настроек |
+| `TASK_TRACKER_PROVIDER=internal` | `InternalWorkerOrchestrator` с одним или несколькими контекстами | Внутренний трекер. Для постоянной работы нужен PostgreSQL |
+| `TASK_TRACKER_PROVIDER=yandex` без Fleet | `WorkerOrchestrator` | Статусы и структурированные комментарии Yandex Tracker |
+| `TASK_TRACKER_PROVIDER=yandex` с Fleet | `FleetOrchestrator` и контексты репозиториев | Yandex Tracker и профили Fleet |
 
-`WORKER_RUN_ONCE=true` выполняет один цикл. Для непрерывной работы используется polling; при остановке воркер должен корректно завершить текущую обработку.
+В режиме Fleet путь к файлу задаёт `WORKER_CONFIG_FILE`. При внутреннем трекере возможен импорт из Yandex через `YANDEX_SYNC_ENABLED=true` в режимах приёма `yandex_integration` и `hybrid`. Владельцем состояния остаётся внутренний трекер. При запуске воркера из исходников с PostgreSQL выполните `npm run tracker:migrate` до обработки очереди. В обычном Compose это делает сервис `migrate`.
+
+**Managed** требует `internal`, `postgres` и `standalone`. Файл Fleet и синхронизация Yandex несовместимы с этим режимом. Миграции выполняются при инициализации, даже для preflight. Консоль доступна до добавления проектов. Telegram и Project Manager включаются через [настройки установки](MANAGED_SETTINGS.md).
+
+При активации проекта воркер проверяет подключение, рабочую копию и доступность Codex. Под блокировкой проекта он получает снимок активной конфигурации. Событие `managed_configuration_pinned` сохраняет несекретные параметры проекта для конкретной задачи, включая проверки, профили команды и лимиты. Они используются и после возобновления или замечаний к MR. Токен подключения и общий переключатель независимого ревью читаются отдельно при получении снимка.
+
+**Preflight** в Managed проверяет доступность реестра. В обычном режиме запускается `PreflightService` для каждого проекта, возможны команды проекта и пробные записи во внешние системы. [Условия запуска](EXECUTION_ENVIRONMENT.md#обновление-существующей-установки) зависят от конфигурации. `WORKER_RUN_ONCE=true` выполняет полноценный цикл с возможной публикацией изменений. В Managed один цикл может затронуть несколько проектов.
 
 ## Жизненный цикл задачи
 
-```text
-Yandex / Internal Tracker
-         │
-         ▼
-Task analysis → policy / dependencies / lease
-         │
-         ▼
-Git branch + Codex exec / resume
-         │
-         ▼
-Typecheck → Lint → Tests → Build → Security → SAST → Coverage → Visual
-         │
-         ▼
-Commit / Push → GitLab MR
-         │
-         ▼
-Review & human testing → Accepted (done)
-```
+### Внутренний трекер
 
-1. При старте проверяется конфигурация, целевой репозиторий и авторизация Codex.
-2. Воркер восстанавливает незавершённую задачу или выбирает новую из очереди. В internal mode используются атомарные claims и leases.
-3. Перед изменениями проверяются зависимости `blockedBy` и возможность безопасно получить права на репозиторий.
-4. Для задачи выбирается режим `implement`, `decompose`, `analyze_only` или `human`, формируется контекст из описания, комментариев, промпт-профиля и доступной памяти.
-5. Codex может вернуть `AI_QUESTION:`. Тогда сохраняется `threadId`, задача ожидает явного ответа (`/resume`, `/skip`, `/cancel`).
-6. В режиме реализации запускаются настроенные quality gates и цикл исправлений. Не заданная команда отдельного gate может быть пропущена — нельзя считать список названий автоматически включёнными проверками.
-7. После успешной обработки публикуется MR; дальнейшие замечания GitLab могут инициировать доработки.
-8. **Merge MR подтверждает доставку кода, а не бизнес-приёмку.** Во внутреннем трекере задача переходит в `human_testing` и закрывается после принятия человеком.
+Статусы определены в [taskTracker/types.ts](../src/domain/taskTracker/types.ts). Цикл начинается с импорта при включённом мосте и синхронизации MR. Если синхронизация обработала задачи, получение новой работы откладывается до следующего цикла.
 
-Важно: в `src/domain/orchestrator.ts` (direct Yandex) есть необязательный `CODEX_SELF_REVIEW_ENABLED`; он не равнозначен независимому reviewer для всех MR и не должен подразумеваться в internal mode.
+| Этап | Статусы и результат |
+| --- | --- |
+| Приём задачи | Черновики и предложения могут проходить через `new` и `triage`. Для выполнения нужна `ready` с подходящим проектом и выполненными зависимостями |
+| Получение работы | При атомарном захвате задачи и рабочей копии создаются аренды (leases). Задача переходит в `claimed`, затем в `analyzing` |
+| Анализ | Вопрос, ручное решение и режим `analyze_only` переводят задачу в `awaiting_human`. При `decomposing` создаются дочерние задачи и зависимости, родитель ждёт решения человека |
+| Реализация | `implementing` → `validating`. Исполнитель или команда готовит изменения. После проверок воркер создаёт локальный коммит, при необходимости запрашивает независимое ревью и отправляет ветку |
+| Работа с MR | После создания или повторного использования MR задача переходит в `review`. Новые неразрешённые замечания могут запустить `fixing_review` → `validating` → `review`. Закрытие MR без слияния ведёт в `awaiting_human` |
+| Приёмка | После слияния MR синхронизация переводит задачу в `human_testing`. Принятие результата завершает её в `done`. Доработка создаёт ревизию той же задачи и возвращает её в `ready` |
+| Остановка | `blocked` означает приостановку, `failed` — ошибку, `cancelled` — отмену. Дальнейшие команды зависят от статуса и прав пользователя |
+
+При уточнении сохраняются вопрос и доступный `threadId`. Для продолжения используется ответ, связанный с последним однозначно определённым вопросом. Командная реализация создаёт временные назначения внутри одной задачи. Декомпозиция создаёт самостоятельные задачи в трекере.
+
+[PostgreSQL-адаптер](../src/integrations/internalTracker/postgresTaskTracker.ts) хранит задачи, события, ревизии, решения, запуски агентов, проверки, MR, зависимости, предложения и аренды. Адаптер в памяти используется для тестов. Подтверждение владения рабочей копией обязательно перед публикацией. Аренды координируют участвующих воркеров, но не исключают внешнюю запись в тот же каталог.
+
+При потере исполнителя дождитесь освобождения аренд **и убедитесь, что прежний процесс остановлен**. Оператор указывает причину и подтверждает остановку через `recover-abandoned`. Из `fixing_review` задача возвращается в `review`, из `analyzing`, `decomposing`, `implementing` или `validating` — в `ready`. Подробнее в [инструкции PostgreSQL](INTERNAL_TRACKER_POSTGRES_RUNBOOK.md).
+
+### Прямой режим Yandex
+
+Здесь воркер пользуется переходами Yandex и структурированными комментариями. Продолжение после вопроса требует явной команды `/resume`. Статусы внутреннего трекера и консольная приёмка к этому режиму не применяются. Необязательная самопроверка `CODEX_SELF_REVIEW_ENABLED` выполняется до независимого ревью.
+
+### Общие этапы публикации
+
+Оба режима используют [проверки целевого проекта](VALIDATION_POLICY.md), включая обязательные `lint` и `tests`. Опциональный командный режим распределяет реализацию между специалистами в отдельных клонах и требует независимого ревью перед push. Слияние выполняется в GitLab. Подтверждение результата в трекере не запускает слияние или развёртывание.
 
 ## Границы модулей
 
-| Путь | Ответственность |
+Доменные решения сосредоточены в `src/domain/`. Адаптеры в `src/integrations/` реализуют доступ к внешним системам. Секреты, права запуска и ограничения дочерних процессов описаны в [профилях окружения](EXECUTION_ENVIRONMENT.md).
+
+| Модуль внутри `src/domain/` | Ответственность |
 | --- | --- |
-| `src/domain/orchestrator.ts` | Direct Yandex, AI comments, ветки/MR, feedback и self-review |
-| `src/domain/internalWorkerOrchestrator.ts` | Internal task lifecycle, claims, leases, результат проверок, синхронизация |
-| `src/domain/fleetOrchestrator.ts` | Несколько репозиториев при прямой работе с Yandex |
-| `src/domain/taskTracker/` | Статусы, типы, зависимости, права полей, proposals |
-| `src/domain/projectManager/` | Анализ проектов, цели, предложения и replanning |
-| `src/domain/telegramAssistant/` | Intents, диалоги, подтверждения, подписки, Digital Twin |
-| `src/domain/promptBuilder.ts` | Промпт-контракты анализа, выполнения, уточнения, исправления |
-| `src/domain/qualityGates.ts` | Команды проверки и диагностика |
-| `src/domain/memoryStore.ts` | Локальная файловая память проекта |
-| `src/integrations/tracker/` | Yandex Tracker API и structured comments |
-| `src/integrations/internalTracker/` | PostgreSQL, миграции, cleanup, хранилища |
-| `src/integrations/yandexBridge/` | Импорт и зеркалирование Yandex |
-| `src/integrations/codex/` | Codex CLI, JSONL, auth, resume/review |
-| `src/integrations/git/` | Ветки, diff, commit, push |
-| `src/integrations/gitlab/` | GitLab API, MR, discussions |
-| `src/integrations/telegram/` | Telegram Bot API, polling/webhook |
-| `src/observability/` | HTTP, логи событий, метрики, алерты, human API |
-| `web/` | Angular-консоль |
+| `orchestrator.ts`, `fleetOrchestrator.ts` | Прямой режим Yandex, координация репозиториев и работа с MR |
+| `internalWorkerOrchestrator.ts`, `taskTracker/` | Внутренний цикл задачи, права на поля, зависимости, аренды и восстановление |
+| `settings/` | Проверка, применение и фиксация версий настроек Managed |
+| `promptBuilder.ts`, `analysisDecision.ts` | Формирование заданий для Codex и выбор режима обработки |
+| `teamOrchestrator.ts`, `agentProfiles.ts`, `agentExecution.ts`, `agentBudget.ts` | Назначения, ограничения путей, выбор модели, бюджеты проекта и профилей |
+| `qualityGates.ts`, `visualQa.ts`, `qaScenarios.ts` | Запуск команд и проверок интерфейса |
+| `independentReviewer.ts`, `qualityCenter.ts` | Заключение по конкретному коммиту, сводка доказательств и доступность приёмки |
+| `aiWorkspace.ts`, `engineeringMemory.ts`, `memoryStore.ts` | Обсуждения проекта и отдельное хранилище инженерных правил |
+| `projectManager/`, `telegramAssistant/` | Цели, предложения, клиентские диалоги и подтверждения |
 
-**Правило модульности:** решения о задачах и политике — в `src/domain/`. Адаптеры `src/integrations/` переводят внешние API во внутренние контракты, не определяя бизнес-логику. Операции со сторонними системами должны иметь ограниченные права и журналирование.
-
-## Internal Task Tracker
-
-Каноническая модель — `src/domain/taskTracker/types.ts`; PostgreSQL-адаптер — `src/integrations/internalTracker/postgresTaskTracker.ts`. Production хранит задачи, события, ревизии, решения, agent runs, validations, MR, dependencies, proposals и leases в БД. In-memory adapter предназначен для тестов и локальных smoke-сценариев.
-
-Атомарный claim использует PostgreSQL и блокировки задач/репозиториев, чтобы несколько workers не изменяли один checkout одновременно. Правила ownership защищают поля, принадлежащие человеку, системе и агентам.
-
-`YANDEX_SYNC_ENABLED=true` доступно в режимах intake `yandex_integration` и `hybrid`. Перед стартом применяйте `npm run tracker:migrate` и `npm run preflight`.
+Адаптеры `codex/`, `git/`, `gitlab/` отвечают за запуск CLI, локальные изменения и обмен с GitLab. Хранение и интеграции трекеров находятся в `internalTracker/`, `settings/`, `tracker/` и `yandexBridge/`. HTTP-сервер, метрики, события, уведомления и API консоли находятся в `src/observability/`.
 
 ## HTTP API и Angular UI
 
-`src/observability/server.ts` предоставляет `/healthz`, `/readyz`, `/metrics`, события и при включении human API. Реализация сценарных операций — `src/observability/taskTrackerHumanApi.ts`: списки задач, детали, команды, proposals, goals и runs. Это не универсальный CRUD.
+В [консоли](CONSOLE_GUIDE.md) базовые пути по умолчанию — `/tasks` для Angular и `/api` для API. [Сервер](../src/observability/taskTrackerHumanApi.ts) проверяет права каждой операции. Консоль получает доступные возможности через `GET /api/session`. Роли наследуют права предыдущих уровней.
 
-Angular UI из `web/` обслуживается по `/tasks`, API — обычно под `/api`. Браузер не хранит bearer token. Для удалённого доступа необходим проверенный reverse proxy и безопасная авторизация: доверенные заголовки должны приходить **только от него**, а не напрямую от клиента.
+| Роль | Возможности при доступности соответствующих служб |
+| --- | --- |
+| `viewer` | Просмотр очереди, операций, отчётов о качестве и сводки AI-команды |
+| `developer` | Создание и изменение задач, ответы, возобновление, отмена, решения по предложениям и приёмке |
+| `operator` | Пауза, повтор, повторный анализ, управление исполнением и запуск Project Manager |
+| `admin` | Настройки Managed и профили агентов, правила памяти, обсуждения проекта |
+
+Системный токен получает роль `admin`. Токен агента получает `operator`, но не может принимать результат или возвращать задачу на доработку. Восстановление прерванного запуска требует подтверждения человека. Пауза и остановка активной задачи обрабатываются на границе этапов с проверкой аренды. Они не прерывают исполняющуюся команду мгновенно.
+
+Введённый в Angular токен хранится только в памяти страницы и передаётся для запросов к `/api`. При удалённом доступе защитите соединение и исключите прямой доступ к серверу в обход доверенного прокси. Прокси должен удалять входящие заголовки идентификации и задавать их после аутентификации. Подробнее в [руководстве по эксплуатации](OBSERVABILITY_RUNBOOK.md).
+
+Для раздела «Обсуждения» нужен `AI_WORKSPACE_DIR`. Codex читает текущую рабочую копию проекта, в которой могут быть незавершённые изменения. Утверждение черновика создаёт задачу. Дальнейшие сообщения в чате не меняют её описание. История чата и [инженерная память](MEMORY_LIFECYCLE.md) хранятся отдельно от задач.
 
 ## Telegram Assistant
 
-При включении Telegram Assistant использует internal `TaskTrackerClient`, не обращаясь к human HTTP API. В состоянии Telegram отдельно сохраняются offset, processed updates, pending actions, subscriptions, locks и audit; задачи остаются во внутреннем трекере.
+Помощник работает через внутренний `TaskTrackerClient`. Состояние Telegram включает обработанные обновления, ожидающие подтверждения, подписки, блокировки и аудит. Задачи остаются во внутреннем трекере.
 
-**Актуальный путь создания задач реализован:** доверенный пользователь подтверждает draft с `repositoryName`, `repoPathKey`, `baseBranch`, `queue`; low/medium-risk draft может стать `ready`. High-risk или внешние Business/Profile заявки передаются owner/admin. Состояние и границы изложены в [Telegram task intake](TELEGRAM_TASK_INTAKE.md).
+Доверенный пользователь подтверждает черновик с `repositoryName`, `repoPathKey`, `baseBranch` и `queue`. Черновик низкого или среднего риска может попасть в `ready`. Высокий риск и внешние заявки Business/Profile требуют решения владельца или администратора. См. [приём задач через Telegram](TELEGRAM_TASK_INTAKE.md).
 
 ### Digital Twin
 
-Опциональный `TELEGRAM_DIGITAL_TWIN_*` — долговременные Codex-сессии по Telegram Business/Secretary контактам, с idempotency, versioning persona, audit и retention. Явный `create_task_draft` проходит через согласование владельца **до** свободного разговорного ответа. Не включайте Digital Twin без согласия владельца, правил хранения, audit encryption и проверки `can_reply`.
-
-Исторические описания дизайна лежат в `docs/superpowers/specs/` и `plans/`; эксплуатационные параметры — в [ENV_CONFIGURATION.md](ENV_CONFIGURATION.md).
+Опциональные `TELEGRAM_DIGITAL_TWIN_*` настраивают долговременные сеансы для контактов Telegram Business/Secretary. Явное действие `create_task_draft` проходит согласование владельца до свободного ответа. До включения согласуйте использование с владельцем, настройте хранение данных, шифрование аудита и проверку `can_reply`. См. [переменные окружения](ENV_CONFIGURATION.md).
 
 ## Project Manager Agent
 
-Project Manager выключен по умолчанию и требует internal tracker. Он анализирует сигналы проекта, формирует цели, предложения задач и replanning, используя `src/domain/projectManager/` и PostgreSQL store. Стандартная политика `proposal_only`: предложения не должны обходить утверждение человека и ограничения по типам задач.
+Project Manager выключен по умолчанию и требует внутреннего трекера. Он анализирует сигналы проекта, формирует цели, предложения и обновления плана. Стандартная политика `proposal_only` оставляет утверждение человеку.
 
-Для первичного анализа Project Manager получает `totalTasks` и `statusCounts` по всем задачам репозитория. Подробности ограничены выборкой до 500 задач (`sampledTasks`). В неё сначала входят до десяти задач в `awaiting_human` с самой ранней датой обновления, затем последние изменённые задачи без повторов. В начале списка сигналов передаются вопросы к человеку, чтобы сохранить их при сокращении промпта. Списки ошибок и задач на ревью отражают только выборку.
-
-Не смешивайте контексты задач, Digital Twin и Project Manager без явных интерфейсов и permission checks.
+При первичном анализе `totalTasks` и `statusCounts` учитывают все задачи репозитория. Подробности ограничены выборкой до 500 задач (`sampledTasks`). Сначала включаются до десяти самых давно обновлённых задач в `awaiting_human`, затем последние изменённые задачи без повторов. Вопросы к человеку идут в начале списка сигналов. Списки ошибок и задач на ревью отражают только выборку.
 
 ## Сопровождение и проверки
 
-При изменении конфигурации синхронно меняйте `src/config.ts`, `src/models/types.ts`, `.env.example`, [ENV_CONFIGURATION.md](ENV_CONFIGURATION.md), `tests/config.test.ts` и fleet-примеры.
-
-| Область | Проверка |
-| --- | --- |
-| TypeScript и доменная логика | `npm run typecheck`, `npm test` |
-| Прямой worker | `npm run test:smoke`, targeted orchestrator tests |
-| PostgreSQL | `npm run tracker:migrate`, интеграционные тесты, `npm run preflight` |
-| Codex CLI | `npm run verify:codex-cli`, безопасный live probe при необходимости |
-| Angular | `npm run web:typecheck`, `npm run web:test`, `npm run web:build`, `npm run web:e2e` |
-| Docker | `docker compose config`, one-shot запуск с реальными доступами |
-
-Частые изменения требуют пересмотреть сразу несколько файлов:
-
-- Новый статус задачи: типы, правила ownership, storage, API DTO, UI mapper и тесты.
-- Новая интеграция: отдельный адаптер, redaction/retry, минимальный domain-facing контракт.
-- Новый prompt marker: `promptBuilder.ts`, парсер, тесты и документация.
-- Новая операция UI: human API, Angular model/service/component и E2E.
-- Новая Telegram-функция: service/store/retention, tests, Telegram runbook.
-- Новая переменная: parser, типы, `.env.example`, таблица переменных и preflight.
-
-## Ограничения безопасности
-
-1. Не помещайте токены, `auth.json`, `.env` и дампы в репозиторий или контекст модели.
-2. Не делите writable `CODEX_HOME` между работающими воркерами.
-3. `CODEX_SANDBOX=danger-full-access` в шаблоне не является безопасным production default. При вызове shell Codex-процесс потенциально наследует переменные процесса, поэтому нужны изоляция среды и контроль секретов.
-4. Прежде чем менять production-репозитории, проверяйте credentials, target commands и полномочия по проектам.
-5. Само создание MR не означает завершённое ревью, merge, deploy и acceptance; эти этапы независимы.
-
-Для фактического запуска начните с [README](../README.md), [Docker runbook](LOCAL_DOCKER_RUN.md) и [PostgreSQL](INTERNAL_TRACKER_POSTGRES_RUNBOOK.md).
-
+- Изменения статусов затрагивают доменные типы, переходы, хранилища, API, Angular и тесты. Для изменения конфигурации сверяйте парсер, модели, примеры и [справочник переменных](ENV_CONFIGURATION.md).
+- Для backend используйте `npm run typecheck`, `npm test`, `npm run test:smoke` и `npm run build`. Для PostgreSQL см. [интеграционные тесты](POSTGRES_INTEGRATION_TESTS.md).
+- Для Angular используйте `npm run web:typecheck`, `npm run web:test`, `npm run web:build` и `npm run web:e2e`.
+- Выделите каждому воркеру собственный записываемый `CODEX_HOME` и изолированную рабочую копию. Не передавайте секреты в промпты, логи и репозиторий. Перед постоянным запуском проверьте реальные доступы и команды целевого проекта.

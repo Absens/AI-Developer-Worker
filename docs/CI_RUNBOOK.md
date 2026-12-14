@@ -1,6 +1,6 @@
 # CI: автоматические проверки перед слиянием
 
-Workflow: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
+[Конфигурация GitHub Actions](../.github/workflows/ci.yml) задаёт четыре независимые проверки и итоговый статус `CI required`.
 
 ## Что запускается
 
@@ -31,13 +31,27 @@ GitHub-hosted `ubuntu-24.04`, Node.js 22. Только `contents: read`, `persis
 
 PostgreSQL service создаётся только для своего job, имеет отдельную тестовую базу и демонстрационные credentials. Прежде чем запускать интеграционные тесты, Actions проверяет `pg_isready`. Каждый тест использует отдельную случайную схему. Отсутствие БД или пропуск dedicated tests считается ошибкой.
 
-Время каждого job ограничено. Npm cache содержит скачанные пакеты, а не `node_modules`; установка выполняется через lockfile. Версии приложения и зависимостей этим PR не обновляются.
+Время каждого задания ограничено. GitHub Actions кэширует скачанные пакеты npm. Зависимости устанавливаются заново по корневому и клиентскому lockfile.
 
 ## Диагностика сбоя
 
-Откройте Actions → CI → проблемный job/step. `CI required` выводит состояния всех четырёх зависимостей; он не скрывает исходную причину. При ошибке E2E сохраняется artifact `browser-e2e-<run_id>-<run_attempt>` с HTML-отчётом, trace и скриншотами из `web/playwright-report/` и `web/test-results/`. Срок хранения — 7 дней; скрытые файлы и весь checkout не загружаются.
+В Actions откройте CI и шаг, который завершился ошибкой. `CI required` выводит состояния всех четырёх зависимостей. После прогона E2E, если он не отменён и есть файлы, сохраняется артефакт `browser-e2e-<run_id>-<run_attempt>` с HTML-отчётом, trace и скриншотами из `web/playwright-report/` и `web/test-results/`. Срок хранения — 7 дней; скрытые файлы и весь checkout не загружаются.
 
 При падении проверки исправляйте причину; не добавляйте `continue-on-error`, `|| true` или исключения тестов ради зелёного статуса. Отсутствие Chrome, невозможность загрузить Chromium или недоступность тестовой PostgreSQL — ошибки окружения, а не причины пропускать тесты.
+
+### Если упала браузерная проверка
+
+| Где видна ошибка | Что проверить |
+| --- | --- |
+| `Backend` → `tests/worker.smoke.test.ts` | Для сценариев Visual QA и функционального QA нужен Chrome или Chromium. Проверьте путь `VISUAL_QA_CHROMIUM_PATH` и последовательность результатов проверок в журнале. Без браузера эти сценарии не включаются в локальный набор |
+| `Angular` → `ChromeHeadless` | Проверьте `CHROME_BIN` и доступность браузера для Karma |
+| `Browser E2E` | Проверьте установку Chromium для версии Playwright из `web/package-lock.json`. В артефакте откройте отчёт, затем снимок и trace проблемного сценария |
+
+Чтобы отдельно воспроизвести визуальную проверку воркера в Linux, укажите фактический путь к установленному браузеру. Убедитесь, что в отчёте выполнен выбранный тест.
+
+```bash
+VISUAL_QA_CHROMIUM_PATH=/usr/bin/chromium npm test -- tests/worker.smoke.test.ts -t "processes a visual-qa task end-to-end"
+```
 
 ## Как включить защиту main
 
@@ -55,7 +69,7 @@ PostgreSQL service создаётся только для своего job, им
 
 ## Локальное воспроизведение
 
-Backend:
+Используйте Node.js 22.12+ в ветке 22, как в CI. Из корня репозитория проверьте сервер.
 
 ```bash
 npm ci
@@ -64,9 +78,9 @@ npm test
 npm run build
 ```
 
-PostgreSQL: запустите отдельный контейнер и явно задайте тестовый URL по [инструкции](POSTGRES_INTEGRATION_TESTS.md), затем `npm run test:postgres`. Обычный `npm test` не заменяет эту проверку.
+Для PostgreSQL запустите отдельный контейнер и явно задайте тестовый URL по [инструкции](POSTGRES_INTEGRATION_TESTS.md), затем `npm run test:postgres`. Обычный `npm test` не заменяет эту проверку.
 
-Frontend:
+После установки зависимостей в корне проверьте [веб-консоль](../web/README.md).
 
 ```bash
 npm --prefix web ci
@@ -75,20 +89,20 @@ npm run web:test
 npm run web:build
 ```
 
-E2E (из корня; Chromium устанавливается из версии Playwright lockfile):
+Для браузерных тестов установите Chromium из версии Playwright, закреплённой в `web/package-lock.json`. Выполните команды из корня проекта.
 
 ```bash
 (cd web && npx --no-install playwright install --with-deps chromium)
 npm --prefix web run e2e -- --reporter=list,html --forbid-only
 ```
 
-Только контракт CI:
+Для проверки только конфигурации CI выполните команду ниже.
 
 ```bash
-npx vitest run tests/ciWorkflow.test.ts tests/postgresCiContract.test.ts tests/postgresTestRunner.test.ts
+npm test -- tests/ciWorkflow.test.ts tests/postgresCiContract.test.ts tests/postgresTestRunner.test.ts
 ```
 
-Это проверки самого AI-Developer. Quality gates чужих целевых репозиториев, изоляция executor и SHA-bound validation — отдельные изменения, не часть этого этапа.
+CI проверяет сам AI Developer Worker. Для проверок изменений в подключённых проектах используйте [политику валидации](VALIDATION_POLICY.md) и [настройку окружения](EXECUTION_ENVIRONMENT.md).
 
 ## Источники
 

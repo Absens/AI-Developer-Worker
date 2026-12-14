@@ -1,145 +1,141 @@
 # Локальный запуск в Docker
 
-**Для настройки проектов через UI** предусмотрены отдельные `compose.managed.yaml` и [MANAGED_SETTINGS.md](MANAGED_SETTINGS.md). Руководство ниже описывает прежний bind-mount env/fleet запуск.
+Выполняйте команды из корня репозитория в Bash. Для Windows есть [инструкция PowerShell](WINDOWS_POWERSHELL_QUICKSTART.md). Нужны Docker с Compose v2 и доступ к GitLab. [Образ](../Dockerfile) содержит Node.js 22, Codex CLI, Chromium, сервер и собранную Angular-консоль. Зависимости и инструменты **целевого проекта** подготовьте отдельно.
 
-Этот документ описывает локальный запуск AI Developer Worker. Для Windows-команд см. [PowerShell quickstart](WINDOWS_POWERSHELL_QUICKSTART.md).
+| Задача | Режим | Где хранятся проекты |
+| --- | --- | --- |
+| Подключить GitLab и настроить проекты в браузере | [Managed](../compose.managed.yaml) с внутренним трекером | В томе `managed-workspaces` |
+| Использовать Yandex Tracker, синхронизацию с ним или существующие настройки `.env` / fleet | [env/fleet](../compose.yaml) | В рабочих копиях на хосте |
 
-**Коротко:** просто собрать образ недостаточно. Нужны авторизованный Codex, реальные git credentials целевого репозитория, корректный `.env` и работающие команды quality gates.
+Выберите один режим. Оба файла используют имена сервисов `worker` и `postgres` и порт `9464`. Для разных установок задайте разные имена проектов Compose (`-p`) и порты. Сохраняйте одно имя проекта во всех командах установки, включая вход в Codex. Иначе Compose подключит другие тома.
 
-## Перед запуском
+Не публикуйте `.env`, `.env.managed`, `auth.json` или вывод `docker compose config` с подставленными секретами. Для проверки используйте `config --quiet`. Перед запуском чужого кода изолируйте файловую систему, процессы, сеть и секреты. [Фильтрация переменных](EXECUTION_ENVIRONMENT.md) и песочница Codex не ограничивают все действия команд проекта.
 
-1. Node.js ≥22 (для локальной разработки) и установленный Docker.
-2. Действительный git checkout проекта, который воркер будет изменять.
-3. Доступ к GitLab, задачам Yandex Tracker или внутреннему трекеру.
-4. Выделенный writable каталог `CODEX_HOME` с авторизацией внутри контейнера.
-5. Команды `TEST_COMMAND`, `LINT_COMMAND` и включённых дополнительных проверок должны существовать в целевом репозитории.
-6. У пользователя Git должны быть права `fetch`, `pull` и `push`.
+## Managed с настройкой в браузере
 
-В примерах `.env.example` по умолчанию используются Yandex Tracker и `CODEX_SANDBOX=danger-full-access`. Последнее значение даёт агенту широкие права на выполнение команд: для недоверенных задач сначала организуйте изоляцию файлов, сети и секретов.
+### 1. Создайте настройки установки
 
-## Как устроен старт
-
-При старте воркер читает конфигурацию, проверяет авторизацию через `codex login status` и готовность среды, затем запускает цикл задач. Если авторизации нет, startup прекращается до обработки Tracker. OAuth login автоматически при штатном старте **не выполняется**.
-
-Для одной задачи: полученная задача → анализ → git checkout/ветка → `codex exec` → quality gates → commit/push/MR → запись результата в tracker. Внутренний трекер работает через PostgreSQL и миграции.
-
-## 1. Подготовить образ и окружение
+Для новой установки укажите HTTPS-адрес GitLab без пути и завершающего слеша. Можно перечислить несколько адресов через запятую. Запустите генератор с Node.js 22 или новее.
 
 ```bash
-docker build -t ai-developer-worker .
-cp .env.example .env
+node scripts/init-managed-env.mjs https://gitlab.example.com
 ```
 
-Заполните в `.env` `TRACKER_*` (для direct Yandex), `GITLAB_*`, `TRACKER_STATUS_MAP_FILE`, `WORKER_ID`, `TEST_COMMAND`, `LINT_COMMAND`, `CODEX_CLI_COMMAND` и переменные целевого репозитория. Не помещайте `.env` в Git.
+Если на хосте нет Node.js, выполните вместо этого из Bash на Linux или macOS команду в одноразовом контейнере.
 
-В `TRACKER_STATUS_MAP_FILE` поле `statuses` должно соответствовать реальным статусам, а `transition` служит подсказкой для поиска перехода, не постоянным идентификатором.
+```bash
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" -w /workspace node:22-bookworm-slim node scripts/init-managed-env.mjs https://gitlab.example.com
+```
 
-**Если используете internal tracker**, задайте:
+[Генератор](../scripts/init-managed-env.mjs) создаёт `.env.managed` с паролем PostgreSQL, токеном администратора и ключом шифрования. Существующий файл он не меняет. Ограничьте доступ к файлу. Сохраните резервную копию `SETTINGS_ENCRYPTION_KEY` отдельно от БД. Новый ключ не расшифрует сохранённые токены GitLab и Telegram.
+
+### 2. Соберите образ и авторизуйте исполнителя
+
+После запуска `login --device-auth` завершите вход в браузере. Сессия сохранится в томе `managed-codex`. Если используете [авторизацию по API-ключу](CODEX_AUTH_TROUBLESHOOTING.md), заполните `CODEX_API_KEY` в `.env.managed` и пропустите обе команды `login`.
+
+```bash
+docker compose --env-file .env.managed -f compose.managed.yaml config --quiet
+docker compose --env-file .env.managed -f compose.managed.yaml build worker
+docker compose --env-file .env.managed -f compose.managed.yaml run --rm --no-deps --entrypoint codex worker login --device-auth
+docker compose --env-file .env.managed -f compose.managed.yaml run --rm --no-deps --entrypoint codex worker login status
+```
+
+### 3. Откройте консоль
+
+```bash
+docker compose --env-file .env.managed -f compose.managed.yaml up -d worker
+docker compose --env-file .env.managed -f compose.managed.yaml ps -a
+docker compose --env-file .env.managed -f compose.managed.yaml logs --tail 50 worker
+```
+
+Воркер применяет миграции PostgreSQL при старте. Отдельный сервис `migrate` отсутствует. Откройте [настройки](http://127.0.0.1:9464/tasks/settings) и введите `TASK_TRACKER_SYSTEM_TOKEN` из `.env.managed` в форму входа. Порт опубликован только на `127.0.0.1`. Автоматический перезапуск воркера отключён.
+
+Подключите GitLab, добавьте проект, проверьте команды тестов и линтера и нажмите **Проверить и включить**. Дождитесь статуса **Применено**. Эта проверка не запускает команды проекта и не обращается к модели. Telegram, менеджер проектов и команда агентов настраиваются [в интерфейсе](MANAGED_SETTINGS.md). Не подключайте `WORKER_CONFIG_FILE` к Managed.
+
+Чтобы остановить только воркер, выполните `docker compose --env-file .env.managed -f compose.managed.yaml stop worker`.
+
+## env/fleet с рабочей копией на хосте
+
+### 1. Настройте окружение
+
+Подготовьте отдельный чистый клон целевого проекта. Воркер сможет менять файлы, переключать ветки и отправлять коммиты. Для первоначальной настройки создайте закрытый файл окружения и пустой каталог вне репозитория.
+
+```bash
+mkdir -p "$HOME/.local/share/ai-worker/codex-empty"
+if [ ! -e .env ]; then
+  (umask 077 && cp .env.example .env)
+fi
+```
+
+Замените примеры путей в `.env` абсолютными путями хоста. Не указывайте личный `~/.codex`. При отсутствии `auth.json` в томе [скрипт запуска](../scripts/docker-entrypoint.sh) может скопировать всё содержимое `HOST_CODEX_HOME`, включая учётные данные.
+
+```env
+HOST_CODEX_HOME=/home/user/.local/share/ai-worker/codex-empty
+TARGET_REPO_PATH=/home/user/work/target-repository
+CODEX_SANDBOX=workspace-write
+WORKER_RUN_ONCE=false
+WORKER_PREFLIGHT_ONLY=false
+```
+
+Значение `danger-full-access` из [шаблона](../.env.example) даёт Codex широкие права. Для первого запуска используйте `workspace-write`. Compose задаёт `REPO_PATH=/workspace/project` и `CODEX_HOME=/codex-home` внутри контейнера.
+
+- Задайте `GITLAB_URL`, `GITLAB_TOKEN`, `GITLAB_PROJECT_ID`, `BASE_BRANCH` и `WORKER_ID`. Проверьте права на чтение, push и создание MR, имя и почту автора коммитов. Для HTTPS можно задать `GIT_REPOSITORY_URL` без пароля и отдельный `GIT_REPOSITORY_TOKEN`. По умолчанию Git использует `GITLAB_TOKEN`.
+- Проверьте `TEST_COMMAND`, `LINT_COMMAND`, `MAX_FIX_ATTEMPTS` и дополнительные проверки. Команды выполняются в контейнере в целевом проекте.
+- Для [нескольких репозиториев](FLEET_OPERATIONAL_RUNBOOK.md) укажите `WORKER_CONFIG_FILE`. Файл и все рабочие копии должны быть доступны по путям внутри контейнера. Штатный Compose монтирует один целевой клон.
+
+**Yandex Tracker** выбран в шаблоне. Заполните `TRACKER_TOKEN`, `TRACKER_ORG_ID`, `TRACKER_ORG_HEADER`, `TRACKER_DEFAULT_QUEUE` и `TRACKER_TAG`. Сверьте `statuses` в `TRACKER_STATUS_MAP_FILE` с очередью. Поле `transition` помогает искать переход. Если меняете карту в `config/`, пересоберите образ.
+
+**Для внутреннего трекера** без синхронизации с Yandex измените следующие значения в `.env`. Оставленный из шаблона `LOCK_BACKEND=tracker` несовместим с `internal`.
 
 ```env
 TASK_TRACKER_PROVIDER=internal
 TASK_TRACKER_STORAGE=postgres
-TASK_TRACKER_DATABASE_URL=postgres://tracker:YOUR_PASSWORD@postgres:5432/ai_developer_tasks
-TASK_TRACKER_UI_ENABLED=true
-TASK_TRACKER_UI_STATIC_DIR=/workspace/web/dist/task-tracker-console/browser
-TASK_TRACKER_HUMAN_AUTH_MODE=trusted_proxy
+TASK_INTAKE_MODE=standalone
+YANDEX_SYNC_ENABLED=false
+LOCK_BACKEND=none
 ```
 
-Это пример production-параметров, а не работающая настройка авторизации «из коробки»: доверенный reverse proxy должен проверять пользователя и подставлять разрешённые заголовки. Для локальной разработки можно ограничиться доступом на localhost. Сначала выполните миграции и preflight:
+### 2. Проверьте доступы и запустите один цикл
+
+Если вы задали `CODEX_API_KEY` в `.env`, пропустите обе команды `login`.
 
 ```bash
-npm run tracker:migrate
-npm run preflight
+docker compose config --quiet
+docker compose build worker migrate
+docker compose run --rm --no-deps --entrypoint codex worker login --device-auth
+docker compose run --rm --no-deps --entrypoint codex worker login status
+docker compose run --rm migrate
 ```
 
-При работе через Compose сначала запустите PostgreSQL и обеспечьте доступ к БД; `docker compose up --build` включает отдельный `migrate` сервис. Прочитайте [runbook PostgreSQL](INTERNAL_TRACKER_POSTGRES_RUNBOOK.md).
+Сессия сохраняется в томе `codex-home` этого проекта Compose. Команда `migrate` поднимает PostgreSQL и применяет [миграции](INTERNAL_TRACKER_POSTGRES_RUNBOOK.md). В стандартном `compose.yaml` эта БД входит в зависимости воркера даже при выборе Yandex. Оба сервиса получают `TASK_TRACKER_DATABASE_URL` из Compose поверх `.env`. Учётные данные БД демонстрационные, порт БД на хост не опубликован.
 
-## 2. Авторизовать Codex в отдельном томе
-
-Проверьте Codex на хосте: `codex login status`. Но **не делите `auth.json` с хостом** при длительном запуске.
+Проверка окружения по умолчанию запускает тесты и линтер. Для пропуска задайте `PREFLIGHT_RUN_TARGET_COMMANDS=false`. Параметры `TRACKER_PREFLIGHT_ISSUE_KEY` и `GITLAB_PREFLIGHT_SOURCE_BRANCH` включают запись комментария в Yandex и проверку создания черновика MR. Оставьте их пустыми, если нет тестовой задачи или ветки.
 
 ```bash
-docker volume create codex-home
+docker compose run --rm --no-deps -e WORKER_PREFLIGHT_ONLY=true worker
 ```
 
-После сборки образа выполните вход в выделенный том. Для PowerShell:
+Проверьте предупреждения и устраните ошибки. Для проверки в контейнере достаточно переданного флага. Команды `npm run preflight` и `npm run tracker:migrate` на хосте читают локальный `.env`, которого нет в образе.
 
-```powershell
-docker run --rm -it --entrypoint codex -e CODEX_HOME=/codex-home -v "codex-home:/codex-home" ai-developer-worker login --device-auth
-docker run --rm --entrypoint codex -e CODEX_HOME=/codex-home -v "codex-home:/codex-home" ai-developer-worker login status
-```
-
-Для Compose том `codex-home` создаётся автоматически (имя с префиксом Compose project). Авторизуйте именно его:
+Следующая команда выполняет **один реальный цикл** с возможной записью в GitLab и трекер. Выберите тестовую очередь. В режиме `run` порты сервиса по умолчанию не публикуются.
 
 ```bash
-docker compose run --rm --entrypoint codex worker login --device-auth
-docker compose run --rm --entrypoint codex worker login status
+docker compose run --rm --no-deps -e WORKER_RUN_ONCE=true worker
 ```
 
-`scripts/docker-entrypoint.sh` может первоначально скопировать auth из `HOST_CODEX_HOME`, если нет `/codex-home/auth.json`. Это допустимо для короткой локальной отладки, но при параллельной работе хостового Codex может вызвать `refresh_token_reused`. См. [диагностику](CODEX_AUTH_TROUBLESHOOTING.md).
+### 3. Настройте доступ и постоянный запуск
 
-## 3. Подключить целевой репозиторий
+До запуска через `up` замените `"9464:9464"` в локальном `compose.yaml` на `"127.0.0.1:9464:9464"`, чтобы не публиковать порт на всех интерфейсах хоста. Если HTTP-сервер не нужен, можно убрать секцию `ports`.
 
-Стандартный контейнер ожидает реальный checkout в `/workspace/project`.
+Для консоли внутреннего трекера включите `OBSERVABILITY_ENABLED=true`, `TASK_TRACKER_UI_ENABLED=true`, `OBSERVABILITY_HOST=0.0.0.0` и `TASK_TRACKER_HUMAN_AUTH_MODE=bearer`. В закрытом `.env` задайте разные случайные `TASK_TRACKER_SYSTEM_TOKEN` и `TASK_TRACKER_AGENT_TOKEN`. Оба обязательны для проверки при таком адресе прослушивания. Повторите проверку окружения. Для режима `trusted_proxy` нужен доверенный прокси с проверкой личности и фильтрацией входящих заголовков.
 
-В `.env` для Compose укажите абсолютные пути хоста:
-
-```env
-HOST_CODEX_HOME=C:/Users/YOUR_USER/.codex
-TARGET_REPO_PATH=C:/work/target-repository
-REPO_PATH=/workspace/project
-CODEX_HOME=/codex-home
-```
-
-`compose.yaml` монтирует checkout и отдельный Codex volume. Если Git remote настроен по SSH, при необходимости задайте `GIT_REPOSITORY_URL` и отдельный `GIT_REPOSITORY_TOKEN` для HTTPS. Проверяйте Git push **из контейнера**, а не только с хоста.
-
-## 4. Первый запуск: один цикл
-
-Временно установите `WORKER_RUN_ONCE=true` в `.env`.
+Убедитесь, что в `.env` остаются `WORKER_RUN_ONCE=false` и `WORKER_PREFLIGHT_ONLY=false`. Политика `restart: unless-stopped` в `compose.yaml` будет снова запускать завершившийся одноразовый процесс.
 
 ```bash
-docker compose up --build
+docker compose up -d worker
+docker compose logs --tail 50 worker
 ```
 
-Либо запустите собранный образ напрямую, задав путь к checkout:
+Если вы включили консоль, откройте [страницу задач](http://127.0.0.1:9464/tasks) и введите системный токен в форму входа. Для остановки используйте `docker compose stop worker`. В обоих режимах `down -v` удаляет тома проекта, включая данные PostgreSQL. Для обычной остановки тома удалять не нужно.
 
-```bash
-docker run --rm --env-file .env -e WORKER_RUN_ONCE=true -e CODEX_HOME=/codex-home -v codex-home:/codex-home -v /absolute/path/to/project:/workspace/project ai-developer-worker
-```
-
-Проверьте логи, корректность Codex auth, git fetch/push, статусы задач и проверки качества. После успешного one-shot включите непрерывную обработку `WORKER_RUN_ONCE=false`.
-
-## UI и Telegram
-
-Docker-образ содержит Angular-сборку в `/workspace/web/dist/task-tracker-console/browser`. При `TASK_TRACKER_UI_ENABLED=true` UI обслуживается по `/tasks`, JSON API — по `/api`. Без собранных assets маршрут UI возвращает ошибку, а не старый встроенный интерфейс.
-
-Telegram Assistant доступен только при включении соответствующих настроек и с `TASK_TRACKER_PROVIDER=internal`:
-
-```env
-TELEGRAM_ASSISTANT_ENABLED=true
-TELEGRAM_ASSISTANT_BOT_TOKEN=SET_SECURELY
-TELEGRAM_ASSISTANT_MODE=polling
-TELEGRAM_ALLOWED_USER_IDS=111111111
-TELEGRAM_DEVELOPER_USER_IDS=111111111
-TELEGRAM_TASK_CREATION_ENABLED=true
-TELEGRAM_PROJECT_QA_ENABLED=false
-```
-
-Webhook требует публичный HTTPS base URL, отдельный секрет, включённый observability server и права на приём запросов. Telegram-бот уведомлений использует отдельный ключ `TELEGRAM_BOT_TOKEN`. Не включайте Digital Twin или обработку всех групповых сообщений без согласия и политики хранения данных.
-
-Подробнее — [Telegram intake](TELEGRAM_TASK_INTAKE.md) и [наблюдаемость](OBSERVABILITY_RUNBOOK.md).
-
-## Типичные проблемы
-
-| Симптом | Что проверить |
-| --- | --- |
-| `codex login status` не проходит | Выделенный том, `CODEX_HOME` и повторная авторизация |
-| `refresh_token_reused` | Раздельность auth state хоста и контейнера |
-| `git push` / `pull` падает | Remote, токен, доступ из контейнера |
-| Ошибка Tracker/GitLab | URL, токены, очередь, карта статусов |
-| Test/lint сразу завершается | Команды в целевом checkout и зависимости |
-| Git hooks падают | `GIT_COMMIT_NO_VERIFY` и окружение hooks |
-| `/tasks` недоступен | `OBSERVABILITY_ENABLED`, `TASK_TRACKER_UI_ENABLED` и статические assets |
-
-**Важно:** демонстрационный Compose использует bind mount хостового репозитория и простые локальные учётные данные PostgreSQL. Это не готовое защищённое production-развёртывание. Серверное целевое решение отдельно описано в [плане](DOCKER_ONLY_SERVER_PLAN.md).
-
+См. также [параметры окружения](ENV_CONFIGURATION.md), [авторизацию Codex](CODEX_AUTH_TROUBLESHOOTING.md), [настройку Telegram](TELEGRAM_TASK_INTAKE.md) и [диагностику HTTP-сервера](OBSERVABILITY_RUNBOOK.md).
