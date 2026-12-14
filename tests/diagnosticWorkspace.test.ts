@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { copyDependencies, copyProjectFiles, withDiagnosticWorkspace } from "../src/integrations/settings/diagnosticWorkspace.js";
+import { copyDependencies, copyProjectFiles, withDiagnosticWorkspace, withGitTreeWorkspace } from "../src/integrations/settings/diagnosticWorkspace.js";
 
 const execute = promisify(execFile);
 const branch = "release/v1.0";
@@ -182,6 +182,59 @@ describe.skipIf(process.platform !== "linux")("Diagnostic workspace", () => {
     expect((await readdir(clone)).sort()).toEqual(["node_modules", "other"]);
     expect(await readFile(join(clone, "node_modules/.bin/tool"), "utf8")).toBe("installed");
     await expect(copyDependencies(source, clone)).rejects.toThrow();
+  });
+
+  it("runs nested package tools from the Git snapshot and a fresh task clone without root dependencies", async () => {
+    await project();
+    const app = "apps/web";
+    const modules = join(source, app, "node_modules");
+    await mkdir(join(modules, ".bin"), { recursive: true });
+    await writeFile(join(source, app, "package.json"), "{}");
+    await git("add", "apps/web/package.json");
+    const tree = (await git("write-tree")).stdout.trim();
+    await writeFile(join(modules, "cli"), "#!/bin/sh\necho installed\n", { mode: 0o755 });
+    // npm installs esbuild's executable under both the CLI and platform package.
+    await mkdir(join(modules, "platform"));
+    await link(join(modules, "cli"), join(modules, "platform/cli"));
+    await link(join(modules, "cli"), join(modules, "platform/other-name"));
+    await symlink("../cli", join(modules, ".bin/ng"));
+    await writeFile(join(modules, ".npmrc"), "private");
+    await writeFile(join(source, app, "local-only"), "untracked");
+    await link(join(modules, ".npmrc"), join(modules, "alias"));
+    await link(join(source, app, "local-only"), join(modules, "outside"));
+    await mkdir(join(source, "src/node_modules"));
+    await writeFile(join(source, "src/package.json"), "{}"); // absent from the candidate
+    const check = async (target: string) => {
+      const web = join(target, app);
+      expect((await execute("./node_modules/.bin/ng", [], { cwd: web })).stdout.trim()).toBe("installed");
+      expect((await readdir(join(web, "node_modules"))).sort()).toEqual([".bin", "cli", "platform"]);
+      expect((await lstat(join(web, "node_modules/cli"))).nlink).toBe(1);
+      expect(existsSync(join(web, "local-only"))).toBe(false);
+      expect(existsSync(join(target, "src/node_modules"))).toBe(false);
+      await writeFile(join(web, "node_modules/cli"), "modified");
+      expect(await readFile(join(web, "node_modules/platform/cli"), "utf8")).toContain("installed");
+    };
+    await withGitTreeWorkspace(source, tree, check);
+    const clone = join(root, "clone");
+    await mkdir(join(clone, app), { recursive: true });
+    await writeFile(join(clone, app, "package.json"), "{}");
+    await copyDependencies(source, clone);
+    await check(clone);
+    expect(await readFile(join(modules, "cli"), "utf8")).toContain("installed");
+  });
+
+  it.each(["apps", "apps/web", "apps/web/node_modules"])("rejects redirected nested dependencies at %s", async path => {
+    await project();
+    await mkdir(join(source, "apps/web/node_modules"), { recursive: true });
+    await writeFile(join(source, "apps/web/package.json"), "{}");
+    await git("add", "apps/web/package.json");
+    const tree = (await git("write-tree")).stdout.trim();
+    const backup = join(root, "external");
+    await rename(join(source, path), backup);
+    await symlink(backup, join(source, path));
+    const run = vi.fn();
+    await expect(withGitTreeWorkspace(source, tree, run)).rejects.toThrow();
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("bounds sparse dependencies and removes incomplete diagnostics", async () => {
