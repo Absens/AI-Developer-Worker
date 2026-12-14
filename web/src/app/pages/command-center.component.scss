@@ -4,21 +4,29 @@ h1,h2,p {margin:0}
 h1 {font-size:clamp(23px,3vw,30px);letter-spacing:-.7px}
 h2 {font-size:18px}
 small,p {color:var(--console-muted)}
-small {font-size:12px}
-.line,.tools {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+small {font-size:13px}
+.line,.tools,nav {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .line {justify-content:space-between}
-button,select,input,textarea {background:white;color:var(--console-text);border:1px solid var(--console-border);max-width:100%;padding:9px 12px;border-radius:8px;font:inherit}
+.filters {align-items:end}
+.filters label {min-width:0}
+.filters label:first-child {flex:1}
+nav {border-bottom:1px solid var(--console-border);padding-bottom:10px}
+button,select,input,textarea {background:var(--console-panel);color:var(--console-text);border:1px solid var(--console-border);max-width:100%;min-width:0;padding:9px 12px;border-radius:8px;font:inherit}
+button {font-weight:600}
+button i {margin-right:4px}
 button,select,summary {cursor:pointer}
-select {max-width:min(100%,260px)}
+select {max-width:min(100%,245px);font-weight:400}
 button:hover,select:hover {border-color:var(--console-focus)}
 .on {background:var(--console-focus);border-color:var(--console-focus);color:white}
-button:disabled {opacity:.55}
+.auto[aria-pressed=true] {color:var(--console-focus);border-color:currentColor}
+button:disabled {opacity:.65;cursor:default}
 .metrics,.columns {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .columns {grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);align-items:start}
-section,.metrics>div {padding:18px;background:white;border-radius:14px;border:1px solid var(--console-border);min-width:0}
+section,.metrics>div {padding:18px;background:var(--console-panel);border-radius:12px;border:1px solid var(--console-border);min-width:0}
 .metrics>div {display:grid;gap:5px;font-weight:600}
-.metrics>div:first-child {background:#123a42;color:white}
-.metrics>div:first-child small {color:#bce4df}
+.metrics>div:first-child {background:var(--console-text);color:var(--console-panel)}
+.metrics>div:first-child small {color:inherit}
+.metrics .attention,.pill.attention {background:#fff1d2;color:#714106}
 strong {font-size:clamp(20px,2.4vw,32px);font-variant-numeric:tabular-nums}
 article {gap:8px;border-top:1px solid var(--console-border);padding:15px 0}
 section> :first-child {margin-bottom:14px}
@@ -26,9 +34,11 @@ article:last-child {padding-bottom:0}
 a {color:var(--console-link);text-decoration:none;font-weight:650}
 a:hover {text-decoration:underline}
 .live {color:#087365}
-.pill {font-size:12px;font-weight:600;border-radius:20px;padding:4px 10px;background:#def4ef;color:#07584d}
+.pill {font-size:13px;font-weight:600;border-radius:20px;padding:4px 10px;background:#def4ef;color:#07584d}
+.danger {color:#9e342b}
+.danger:hover {border-color:currentColor}
 .fail,[role=alert] {background:#fce5de;color:#8e3219}
-.actions button {font-size:13px;padding:6px 10px}
+.actions button {font-size:13px;padding:8px 10px}
 .editor,[role=status],[role=alert] {padding:14px;border-radius:10px;margin-bottom:12px}
 .editor,[role=status] {background:#edf6f6}
 .event {padding-left:12px;border-left:3px solid #cde7e2}
@@ -36,7 +46,16 @@ a:hover {text-decoration:underline}
 .bar div {background:var(--console-focus);height:100%}
 details {margin-top:20px}
 summary {font-weight:600;margin-bottom:12px}
-label {display:grid;gap:4px}
+label {display:grid;gap:4px;font-weight:600}
 input {width:120px}
 @media(max-width:1000px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.columns{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:560px){section,.metrics>div{padding:12px}.metrics{gap:7px}.tools{gap:6px}button,select{padding:9px}.columns section:first-child{max-height:68vh;overflow:auto}}
+@media(max-width:600px) {
+  section,.metrics>div {padding:12px}
+  .metrics,.tools {gap:6px}
+  button,select {padding:9px}
+  nav,.filters {display:grid;width:100%;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .filters {grid-template-columns:minmax(0,1fr) auto}
+  .filters button {font-size:13px}
+  .filters select {width:100%;max-width:none}
+  nav button:last-child:nth-child(odd) {grid-column:span 2}
+}

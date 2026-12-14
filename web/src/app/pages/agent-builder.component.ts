@@ -120,9 +120,13 @@ export class AgentBuilderComponent implements OnInit {
     void this.router.navigate([], { relativeTo: this.route, queryParams: { project: project.id }, replaceUrl: true });
   }
 
-  choose(index: number) {
+  choose(index: number, focus = false) {
     this.index.set(index);
     this.deleting = false;
+    if (focus) {
+      const field = this.current() ? 'agent-name' : 'agent-template';
+      requestAnimationFrame(() => document.getElementById(field)?.focus());
+    }
   }
 
   update(patch: Partial<ProfileDraft>) {
@@ -144,20 +148,19 @@ export class AgentBuilderComponent implements OnInit {
       : { id, role, name, specialty, paths, instructions, budget: '',
         enabled: !readOnly(role) || !this.drafts().some(d => d.enabled && d.role === role) };
     this.drafts.update(rows => [...rows, profile]);
-    this.choose(this.drafts().length - 1);
+    this.choose(this.drafts().length - 1, true);
     this.notice.set('');
-    requestAnimationFrame(() => document.getElementById('agent-name')?.focus());
   }
 
   remove() {
     if (!this.deleting || this.saving()) return;
     this.drafts.update(rows => rows.filter((_, i) => this.index() !== i));
-    this.choose(Math.max(0, Math.min(this.drafts().length - 1, this.index())));
+    this.choose(Math.max(0, Math.min(this.drafts().length - 1, this.index())), true);
     this.notice.set('');
   }
 
   single(role: 'planner' | 'reviewer') {
-    return this.drafts().find(d => d.role === role && d.enabled)?.name || 'Штатный';
+    return this.drafts().find(d => d.role === role && d.enabled)?.name || (role === 'planner' ? 'Штатный планировщик' : 'Штатный ревьюер');
   }
 
   save() {
@@ -173,7 +176,7 @@ export class AgentBuilderComponent implements OnInit {
         this.apply(view, project.id);
         if (!this.selected()) return;
         this.choose(Math.min(index, Math.max(0, this.drafts().length - 1)));
-        this.notice.set('Состав команды сохранён. Новые задачи получат настройки после применения версии воркером.');
+        this.notice.set('Команда сохранена. Изменения вступят в силу после применения новой версии проекта.');
       },
       error: error => this.fail(error),
     });

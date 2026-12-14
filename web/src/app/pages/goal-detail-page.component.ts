@@ -21,6 +21,7 @@ import {
 import { ProjectGoalService } from '../services/project-goal.service';
 import { RepositoryDirectoryService } from '../services/repository-directory.service';
 import { SessionService } from '../services/session.service';
+import { planningLabel } from '../utils/planning-labels';
 import {
   canUseCapability,
   formatDate,
@@ -72,7 +73,34 @@ type ReasonAction = 'reject' | 'stale';
           }
         </div>
 
-        @if (goal(); as currentGoal) {
+      </header>
+
+      @if (notice(); as message) {
+        <p-message severity="success" [text]="message" />
+      }
+
+      @if (error(); as message) {
+        <p-message severity="error" [text]="message" />
+      }
+
+      @if (loading()) {
+        <div class="loading-row" aria-live="polite">
+          <p-progressSpinner ariaLabel="Загрузка цели" />
+          <span>Загрузка цели</span>
+        </div>
+      } @else if (detail(); as currentDetail) {
+        @let currentGoal = currentDetail.goal;
+        <section class="surface goal-lifecycle">
+          <div class="goal-next">
+            <h2>Состояние цели</h2>
+            <p><strong>Следующий шаг · </strong>{{ nextStepText(currentGoal) }}</p>
+            @if (currentGoal.rejectionReason) {
+              <p><strong>Причина отклонения · </strong>{{ currentGoal.rejectionReason }}</p>
+            }
+            @if (currentGoal.staleReason) {
+              <p><strong>Причина устаревания · </strong>{{ currentGoal.staleReason }}</p>
+            }
+          </div>
           <div class="action-bar goal-actions">
             @if (canApprove(currentGoal)) {
               <button
@@ -103,6 +131,7 @@ type ReasonAction = 'reject' | 'stale';
                 data-testid="goal-propose-tasks"
                 icon="pi pi-verified"
                 label="Предложить задачи"
+                [severity]="canComplete(currentGoal) ? 'secondary' : 'primary'"
                 [disabled]="submitting()"
                 (click)="proposeTasks()"
               ></button>
@@ -113,7 +142,7 @@ type ReasonAction = 'reject' | 'stale';
                 type="button"
                 data-testid="goal-complete"
                 icon="pi pi-flag-fill"
-                label="Завершить"
+                label="Завершить цель"
                 [disabled]="submitting()"
                 (click)="complete()"
               ></button>
@@ -124,81 +153,24 @@ type ReasonAction = 'reject' | 'stale';
                 type="button"
                 data-testid="goal-stale"
                 icon="pi pi-clock"
-                label="Устарело"
+                label="Пометить устаревшей"
                 severity="secondary"
                 [disabled]="submitting()"
                 (click)="openReasonDialog('stale')"
               ></button>
             }
-            @if (canRunProjectManager()) {
-              <button
-                pButton
-                type="button"
-                data-testid="goal-run-analysis"
-                icon="pi pi-sitemap"
-                label="Запустить анализ"
-                severity="secondary"
-                [disabled]="submitting()"
-                (click)="runAnalysis()"
-              ></button>
-              <button
-                pButton
-                type="button"
-                data-testid="goal-run-replan"
-                icon="pi pi-refresh"
-                label="Перепланировать"
-                severity="secondary"
-                [disabled]="submitting()"
-                (click)="openReplanDialog()"
-              ></button>
-            }
           </div>
-        }
-      </header>
+        </section>
 
-      @if (notice(); as message) {
-        <p-message severity="success" [text]="message" />
-      }
-
-      @if (error(); as message) {
-        <p-message severity="error" [text]="message" />
-      }
-
-      @if (loading()) {
-        <div class="loading-row" aria-live="polite">
-          <p-progressSpinner ariaLabel="Загрузка цели" />
-          <span>Загрузка цели</span>
-        </div>
-      } @else if (detail(); as currentDetail) {
         <div class="detail-grid goal-detail-grid">
           <article class="surface workflow-detail">
-            <section class="detail-section goal-lifecycle">
-              <h2>Состояние цели</h2>
-              <div class="summary-block">
-                <h3>Следующий шаг</h3>
-                <p>{{ nextStepText(currentDetail.goal) }}</p>
-              </div>
-              @if (currentDetail.goal.rejectionReason) {
-                <div class="summary-block">
-                  <h3>Причина отклонения</h3>
-                  <p>{{ currentDetail.goal.rejectionReason }}</p>
-                </div>
-              }
-              @if (currentDetail.goal.staleReason) {
-                <div class="summary-block">
-                  <h3>Причина устаревания</h3>
-                  <p>{{ currentDetail.goal.staleReason }}</p>
-                </div>
-              }
-            </section>
-
             <section class="detail-section">
               <h2>Проблема</h2>
               <p>{{ currentDetail.goal.problemStatement }}</p>
             </section>
 
             <section class="detail-section">
-              <h2>Желаемый результат</h2>
+              <h2>Ожидаемый результат</h2>
               <p>{{ currentDetail.goal.desiredOutcome }}</p>
             </section>
 
@@ -221,7 +193,7 @@ type ReasonAction = 'reject' | 'stale';
                 <div class="evidence-list">
                   @for (evidence of currentDetail.goal.evidenceRefs; track evidence.kind + evidence.ref) {
                     <div class="evidence-item">
-                      <strong>{{ evidence.kind }}</strong>
+                      <strong>{{ planningLabel(evidence.kind) }}</strong>
                       <span>{{ evidence.ref }}</span>
                       @if (evidence.summary) {
                         <p>{{ truncate(evidence.summary, 260) }}</p>
@@ -243,7 +215,7 @@ type ReasonAction = 'reject' | 'stale';
                       <h3>{{ draft.title }}</h3>
                       <p>{{ draft.description }}</p>
                       <div class="tag-row">
-                        <p-tag [value]="draft.taskType" severity="secondary" />
+                        <p-tag [value]="planningLabel(draft.taskType)" severity="secondary" />
                         @if (draft.expectedBlastRadius) {
                           <p-tag [value]="draft.expectedBlastRadius" severity="secondary" />
                         }
@@ -267,6 +239,10 @@ type ReasonAction = 'reject' | 'stale';
           <aside class="surface workflow-detail">
             <section class="detail-section">
               <h2>Связанные задачи</h2>
+              @if (canReadTasks() && (currentDetail.taskLinks.length || currentDetail.linkedTasks.length)) {
+                <a class="proposals-link" routerLink="/proposals" [queryParams]="proposalParams(currentDetail)"
+                  data-testid="goal-review-proposals">К предложениям проекта <i class="pi pi-arrow-right" aria-hidden="true"></i></a>
+              }
               @if (currentDetail.linkedTasks.length) {
                 <div class="linked-list">
                   @for (task of currentDetail.linkedTasks; track task.id) {
@@ -281,14 +257,44 @@ type ReasonAction = 'reject' | 'stale';
                   @for (link of currentDetail.taskLinks; track link.id) {
                     <a [id]="'goal-task-' + link.taskId" [routerLink]="['/', link.taskId]" [queryParams]="taskContext()" class="linked-row">
                       <span>{{ link.taskId }}</span>
-                      <p-tag [value]="link.linkType" severity="secondary" />
+                      <p-tag [value]="planningLabel(link.linkType)" severity="secondary" />
                     </a>
                   }
                 </div>
               } @else {
-                <p>Связанные задачи отсутствуют.</p>
+                <p class="muted">{{ currentGoal.status === 'proposed'
+                  ? 'Задачи можно будет предложить после одобрения цели.' : 'Пока нет связанных задач.' }}</p>
               }
             </section>
+
+            @if (canRunProjectManager()) {
+              <section class="detail-section project-tools">
+                <h2>Планирование проекта</h2>
+                <p class="muted">Анализ и перепланирование охватывают весь репозиторий.</p>
+                <div class="action-bar">
+                  <button
+                    pButton
+                    type="button"
+                    data-testid="goal-run-analysis"
+                    icon="pi pi-sitemap"
+                    label="Запустить анализ"
+                    severity="secondary"
+                    [disabled]="submitting()"
+                    (click)="runAnalysis()"
+                  ></button>
+                  <button
+                    pButton
+                    type="button"
+                    data-testid="goal-run-replan"
+                    icon="pi pi-refresh"
+                    label="Перепланировать проект"
+                    severity="secondary"
+                    [disabled]="submitting()"
+                    (click)="openReplanDialog()"
+                  ></button>
+                </div>
+              </section>
+            }
 
             <section class="detail-section">
               <h2>Аудит цели</h2>
@@ -301,7 +307,10 @@ type ReasonAction = 'reject' | 'stale';
                         <p>{{ event.message }}</p>
                       }
                       @if (isReplanClassified(event)) {
-                        <p>Решение: {{ auditPayloadValue(event, 'decision') }}</p>
+                        @let decision = auditPayloadValue(event, 'decision');
+                        <p>{{ planningLabel(decision) }}
+                          @if (decision && decision !== planningLabel(decision)) { <small class="muted">({{ decision }})</small> }
+                        </p>
                         <p>Обоснование: {{ auditPayloadValue(event, 'rationale') }}</p>
                       }
                       <span class="field-label">
@@ -314,12 +323,12 @@ type ReasonAction = 'reject' | 'stale';
                   }
                 </ol>
               } @else {
-                <p>Аудит пуст.</p>
+                <p>История изменений пока пуста.</p>
               }
             </section>
 
             <details class="goal-metadata">
-              <summary>Метаданные цели</summary>
+              <summary>Номера и даты</summary>
               <div class="field-grid">
                 <div>
                   <span class="field-label">ID цели</span>
@@ -345,6 +354,11 @@ type ReasonAction = 'reject' | 'stale';
             </details>
           </aside>
         </div>
+      } @else if (error()) {
+        <div class="surface empty-state">
+          <h2>Не удалось загрузить цель</h2>
+          <button pButton type="button" label="Повторить" severity="secondary" icon="pi pi-refresh" (click)="load()"></button>
+        </div>
       }
     </section>
 
@@ -363,7 +377,7 @@ type ReasonAction = 'reject' | 'stale';
           <textarea
             pTextarea
             data-testid="goal-reason"
-            rows="4"
+            rows="4" required
             [formControl]="reasonControl"
             placeholder="Укажите причину"
           ></textarea>
@@ -382,7 +396,8 @@ type ReasonAction = 'reject' | 'stale';
             type="button"
             data-testid="goal-reason-confirm"
             icon="pi pi-check"
-            label="Подтвердить"
+            [label]="pendingReasonAction() === 'reject' ? 'Отклонить цель' : 'Пометить устаревшей'"
+            [severity]="pendingReasonAction() === 'reject' ? 'danger' : 'primary'"
             [disabled]="submitting() || reasonControl.invalid"
             (click)="submitReasonAction()"
           ></button>
@@ -391,7 +406,7 @@ type ReasonAction = 'reject' | 'stale';
     </p-dialog>
 
     <p-dialog
-      header="Перепланировать цель"
+      header="Перепланировать проект"
       [visible]="replanDialogVisible()"
       (visibleChange)="replanDialogVisible.set($event)"
       [modal]="true"
@@ -400,12 +415,13 @@ type ReasonAction = 'reject' | 'stale';
       [style]="{ width: 'min(560px, 94vw)' }"
     >
       <div class="stack" data-testid="goal-replan-dialog">
+        <p>Обновится план всего репозитория «{{ directory.repoLabel(goal()?.repositoryName) }}».</p>
         <label class="field">
           <span>Причина <strong aria-label="обязательно">*</strong></span>
           <textarea
             pTextarea
             data-testid="goal-replan-reason"
-            rows="4"
+            rows="4" required
             [formControl]="replanReasonControl"
             placeholder="Укажите причину перепланирования"
           ></textarea>
@@ -424,8 +440,8 @@ type ReasonAction = 'reject' | 'stale';
             type="button"
             data-testid="goal-replan-confirm"
             icon="pi pi-check"
-            label="Подтвердить"
-            [disabled]="submitting()"
+            label="Перепланировать"
+            [disabled]="submitting() || replanReasonControl.invalid"
             (click)="submitReplan()"
           ></button>
         </div>
@@ -451,12 +467,16 @@ type ReasonAction = 'reject' | 'stale';
     .workflow-detail .timeline-list { list-style: none; padding: 0; margin: 0; }
     .workflow-detail .linked-row > span { color: var(--console-link); font-weight: 650; }
     .workflow-detail .evidence-list { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
-    .goal-lifecycle {
-      padding: 12px;
-      border: 1px solid var(--console-border);
-      background: var(--console-panel-muted);
-      border-radius: 8px;
-    }
+    .goal-lifecycle { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+    .goal-next { flex: 1 1 300px; overflow-wrap: anywhere; min-width: 0; }
+    .goal-next h2 { font-size: 1rem; margin: 0 0 4px; }
+    .goal-next p { margin: 0; }
+    .goal-next p + p { margin-top: 6px; }
+    .goal-actions:empty { display: none; }
+    .proposals-link { color: var(--console-link); text-decoration: none; font-weight: 600; justify-self: start; }
+    .proposals-link:hover { text-decoration: underline; }
+    .project-tools { border-block: 1px solid var(--console-border); padding-block: 16px; }
+    .project-tools button { font-size: .875rem; }
     .goal-metadata {
       border-top: 1px solid var(--console-border);
       padding-top: 8px;
@@ -469,6 +489,12 @@ type ReasonAction = 'reject' | 'stale';
     }
     .goal-metadata .field-grid { margin-top: 8px; }
 
+    @media (max-width: 640px) {
+      .goal-lifecycle .action-bar, .project-tools .action-bar { width: 100%; }
+      .goal-lifecycle button, .project-tools button { flex: 1 1 auto; min-height: 44px; }
+      .goal-metadata summary { min-height: 44px; }
+      .proposals-link { display: inline-flex; gap: 6px; align-items: center; min-height: 44px; }
+    }
     @media (max-width: 1030px) {
       .goal-detail-grid { grid-template-columns: minmax(0, 1fr); }
     }
@@ -483,13 +509,14 @@ export class GoalDetailPageComponent implements OnInit {
   private readonly document = inject(DOCUMENT);
   protected readonly directory = inject(RepositoryDirectoryService);
 
+  protected readonly planningLabel = planningLabel;
   protected readonly reasonControl = new FormControl<string>('', {
     nonNullable: true,
-    validators: [Validators.required],
+    validators: [Validators.required, Validators.pattern(/\S/)],
   });
   protected readonly replanReasonControl = new FormControl<string>('', {
     nonNullable: true,
-    validators: [Validators.required],
+    validators: [Validators.required, Validators.pattern(/\S/)],
   });
   protected readonly detail = signal<ProjectGoalDetailResponseDto | undefined>(undefined);
   protected readonly loading = signal(false);
@@ -518,6 +545,15 @@ export class GoalDetailPageComponent implements OnInit {
   protected backParams(): Params {
     const id = this.fromProposals() ? this.route.snapshot.queryParamMap?.get('proposal') : this.goalId;
     return { ...this.listFilters(), ...(id ? { focus: id } : {}) };
+  }
+
+  protected canReadTasks(): boolean {
+    return canUseCapability(this.session.session(), 'canReadTasks');
+  }
+
+  protected proposalParams(detail: ProjectGoalDetailResponseDto): Params {
+    const pending = detail.linkedTasks.find(task => task.status === 'triage');
+    return { repositoryName: detail.goal.repositoryName, ...(pending ? { focus: pending.id } : { supervisorStatus: 'all' }) };
   }
 
   protected taskContext(): Params {
@@ -561,6 +597,7 @@ export class GoalDetailPageComponent implements OnInit {
         this.restoreTaskFocus();
       },
       error: (error: unknown) => {
+        this.detail.set(undefined);
         this.error.set(error instanceof Error ? error.message : String(error));
         this.loading.set(false);
         this.restoreTaskFocus();
@@ -727,13 +764,22 @@ export class GoalDetailPageComponent implements OnInit {
 
   protected nextStepText(goal: ProjectGoalDto): string {
     if (goal.status === 'proposed') {
-      return 'Одобрить или отклонить цель после проверки проблемы, результата, метрик и доказательств.';
+      return this.canApprove(goal)
+        ? 'Одобрить или отклонить цель. До запуска задач их нужно будет согласовать отдельно.'
+        : 'Ожидается решение по цели. Проверьте ожидаемый результат и метрики.';
     }
     if (goal.status === 'approved') {
-      return 'Предложить задачи из черновиков или запустить перепланирование, если контекст изменился.';
+      return this.canProposeTasks(goal)
+        ? 'Создайте предложения из черновиков. Каждую задачу нужно будет одобрить отдельно.'
+        : 'Цель одобрена. Оператор может предложить задачи для её выполнения.';
     }
     if (goal.status === 'active') {
-      return 'Проверить связанные задачи и завершить цель после выполнения метрик успеха.';
+      if (this.detail()?.linkedTasks.some(task => task.status === 'triage')) {
+        return 'Откройте предложения проекта и проверьте задачи, ожидающие решения.';
+      }
+      return this.canComplete(goal)
+        ? 'Проверьте связанные задачи и завершите цель, когда достигнут ожидаемый результат.'
+        : 'Сверьте результаты связанных задач с метриками успеха.';
     }
     if (goal.status === 'completed') {
       return 'Цель завершена. Используйте аудит и связанные задачи как историю исполнения.';
@@ -742,7 +788,7 @@ export class GoalDetailPageComponent implements OnInit {
       return 'Цель отклонена. Причина отклонения зафиксирована ниже.';
     }
     if (goal.status === 'stale') {
-      return 'Цель устарела. Запустите новый анализ, если нужен обновленный план.';
+      return this.canRunProjectManager() ? 'Запустите новый анализ, если нужен обновлённый план.' : 'Цель больше не входит в текущий план.';
     }
     return 'Проверьте состояние цели и выберите доступное действие.';
   }

@@ -1,12 +1,15 @@
 <div class="page" data-testid="quality-center">
   <header class="line">
     @if (id()) {
-      <a routerLink="/quality" [queryParams]="query()"><i class="pi pi-arrow-left" aria-hidden="true"></i> AI Quality Center</a>
+      <a routerLink="/quality" [queryParams]="query()"><i class="pi pi-arrow-left" aria-hidden="true"></i> К списку приёмки</a>
     } @else {
-      <h1>AI Quality Center</h1>
+      <div>
+        <h1>Приёмка</h1>
+        <p>Откройте отчёт, чтобы сверить результат с критериями задачи, проверить тесты и заключение AI.</p>
+      </div>
     }
     @if (canRead()) {
-      <button data-testid="quality-refresh" [disabled]="loading() || sending()" (click)="refresh()">
+      <button id="quality-refresh" data-testid="quality-refresh" [disabled]="loading() || sending()" (click)="refresh()">
         <i class="pi pi-refresh" aria-hidden="true"></i> Обновить
       </button>
     }
@@ -17,7 +20,7 @@
   @if (error() && !decision()) { <p role="alert">{{error()}}</p> }
 
   @if (!id() && canRead()) {
-    <div class="tools">
+    <div class="tools filters">
       <label>Проект
         <select data-testid="quality-project" [ngModel]="repository()" (ngModelChange)="filter('repository', $event)">
           <option value="">Все проекты</option>
@@ -30,22 +33,30 @@
           @for (s of statuses; track s) { <option [value]="s">{{statusLabel(s)}}</option> }
         </select>
       </label>
+      @if (repository() || status() || state()) {
+        <a routerLink="/quality">Сбросить фильтры</a>
+      }
     </div>
     @if (list(); as page) {
-      <div class="cards">
+      <div class="cards" role="group" aria-label="Фильтр по результату проверки">
         @for (card of cards(); track card.state) {
           <button [attr.data-tone]="card.state" [attr.aria-pressed]="state() === card.state"
             (click)="filter('state', state() === card.state ? '' : card.state)">
             <b>{{card.count}}</b> {{stateLabels[card.state]}}
+            @if (state() === card.state) { <i class="pi pi-check" aria-hidden="true"></i> }
           </button>
         }
       </div>
       <section class="surface">
         <div class="line">
-          <h2>Задачи · {{tasks().length}}</h2>
+          <h2 aria-live="polite">Задачи · {{tasks().length}}</h2>
           @if (state()) { <button (click)="filter('state','')">Все результаты</button> }
+          @else { <small>Сначала задачи на ручной проверке. Выберите карточку выше для фильтрации.</small> }
         </div>
         @if (page.limited) { <small>Показаны только последние задачи. Выберите проект, чтобы уточнить список.</small> }
+        @if (tasks().length) {
+          <small class="entry headings" aria-hidden="true"><span>Задача и проект</span><span>Статус и обновление</span><span>Результат проверки</span></small>
+        }
         @for (task of tasks(); track task.id) {
           <a class="entry" [routerLink]="['/quality',task.id]" [queryParams]="query()" [attr.data-testid]="'quality-task-' + task.id">
             <span>
@@ -59,7 +70,12 @@
             </div>
           </a>
         } @empty {
-          <p>Нет задач по выбранным условиям.</p>
+          @if (repository() || state() || status()) {
+            <p>Задач с такими условиями нет. Измените проект, статус или результат проверки.</p>
+          } @else {
+            <p>Когда в очереди появятся задачи, здесь можно будет посмотреть их проверки.</p>
+            <a routerLink="/">Перейти к очереди <i class="pi pi-arrow-right" aria-hidden="true"></i></a>
+          }
         }
       </section>
     }
@@ -77,28 +93,42 @@
         </div>
         <h1>{{task.title}}</h1>
         @if (task.summary) { <p class="prose">{{task.summary}}</p> }
-        <small>Ревизия {{task.revision}} · Обновлено {{date(task.updatedAt)}}</small>
+        <div class="line">
+          <small>Ревизия {{task.revision}} · Обновлено {{date(task.updatedAt)}}</small>
+          @if (task.mr; as mr) {
+            <a [href]="mr.url" target="_blank" rel="noopener noreferrer">Изменения в GitLab · MR !{{mr.iid}} <i class="pi pi-external-link" aria-hidden="true"></i></a>
+          }
+        </div>
+        <div class="tools verdict">
+          @if (validation(); as run) {
+            <span class="badge" [attr.data-tone]="run.status">Автопроверки · {{checkLabels[run.status]}}</span>
+            @if (skipped()) { <span class="badge" data-tone="warning">Пропущено · {{skipped()}}</span> }
+          } @else { <span class="badge" data-tone="pending">Автопроверки · Нет данных</span> }
+          @if (review(); as result) {
+            <span class="badge" [attr.data-tone]="result.verdict">AI-ревью · {{result.verdict === 'approve' ? 'Одобрено' : 'Нужны исправления'}}</span>
+          } @else { <span class="badge" data-tone="pending">AI-ревью · Нет данных</span> }
+        </div>
         @if (task.reasons.length) {
-          <ul class="reasons">
+          <ul class="reasons" [attr.data-tone]="task.state === 'blocked' ? 'blocked' : 'warning'">
             @for (reason of task.reasons; track $index) { <li>{{reason}}</li> }
           </ul>
         }
         @if (task.criteria.length) {
-          <details>
+          <details open>
             <summary>Критерии приёмки · {{task.criteria.length}}</summary>
             <ul>@for (criterion of task.criteria; track $index) { <li>{{criterion}}</li> }</ul>
           </details>
         }
         @if (canDecide() && (task.canAccept || task.canRework)) {
           @if (decision(); as action) {
-            <div class="decision">
+            <div class="decision" (keydown.escape)="dismiss()">
               <label for="quality-reason">{{action === 'accept' ? 'Итог проверки' : 'Что нужно исправить?'}}</label>
-              <textarea rows="3" maxlength="4000" [disabled]="sending()" id="quality-reason" data-testid="quality-reason" [(ngModel)]="reason"></textarea>
-              <p>
+              <textarea rows="3" maxlength="4000" required aria-describedby="decision-help" [disabled]="sending()" id="quality-reason" data-testid="quality-reason" [(ngModel)]="reason"></textarea>
+              <p id="decision-help">
                 @if (action === 'accept') {
-                  Подтверждение завершит задачу по ревизии {{task.revision}}.
+                  Подтверждение завершит задачу по ревизии {{task.revision}}. Состояние MR в GitLab не изменится.
                 } @else {
-                  Задача вернётся в очередь с новой ревизией. Воркер получит ваш комментарий.
+                  Задача вернётся в очередь с новой ревизией. Команда получит ваш комментарий.
                 }
               </p>
               @if (error()) { <p role="alert">{{error()}}</p> }
@@ -106,21 +136,28 @@
                 <button class="primary" data-testid="quality-confirm" [disabled]="sending() || !reason.trim() || !!error()" (click)="confirm()">
                   {{action === 'accept' ? 'Подтвердить приёмку' : 'Подтвердить доработку'}}
                 </button>
-                <button [disabled]="sending()" (click)="choose(null)">Отмена</button>
+                <button [disabled]="sending()" (click)="dismiss()">Отмена</button>
               </div>
             </div>
           } @else {
+            <p>{{task.canAccept ? 'Приёмка завершит задачу. Доработка вернёт её в очередь с вашим комментарием.' : 'Приёмка заблокирована. Укажите, что команде нужно исправить.'}}</p>
             <div class="tools">
               @if (task.canAccept) {
-                <button class="primary" data-testid="quality-accept" [disabled]="!!error()" (click)="choose('accept')">
+                <button [class.primary]="task.state === 'ready'" id="quality-accept" data-testid="quality-accept" [disabled]="!!error()" (click)="choose('accept')">
                   <i class="pi pi-check" aria-hidden="true"></i> Принять результат
                 </button>
               }
               @if (task.canRework) {
-                <button data-testid="quality-rework" [disabled]="!!error()" (click)="choose('rework')">На доработку</button>
+                <button [class.primary]="!task.canAccept" id="quality-rework" data-testid="quality-rework" [disabled]="!!error()" (click)="choose('rework')">На доработку</button>
               }
             </div>
           }
+        } @else if (task.canAccept || task.canRework) {
+          <p>Доступен только просмотр. Для приёмки и доработки нужны права на принятие результата.</p>
+        } @else if (task.state === 'accepted') {
+          <p>Результат принят. Задача завершена.</p>
+        } @else {
+          <p>Для приёмки нужна ревизия на этапе ручной проверки. Текущий этап указан в карточке задачи.</p>
         }
       </section>
       <div class="stats">
@@ -176,9 +213,6 @@
       </div>
       <section class="surface">
         <h2>Технические подробности</h2>
-        @if (task.mr; as mr) {
-          <a [href]="mr.url" target="_blank" rel="noopener noreferrer">Изменения в GitLab · MR !{{mr.iid}} <i class="pi pi-external-link" aria-hidden="true"></i></a>
-        }
         @if (review(); as result) { <p>Проверенный коммит <code>{{result.commit}}</code></p> }
         <details>
           <summary>Предыдущие проверки · {{previousAttempts().length + previousReviews().length}}</summary>

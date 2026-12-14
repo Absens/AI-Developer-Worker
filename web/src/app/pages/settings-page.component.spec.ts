@@ -25,6 +25,48 @@ describe('Managed settings UI', () => {
     request.flush({ ...empty, revision: 1, connections: [{ id: 'connection', name: 'GitLab', origin: 'https://gitlab.test', revision: 1, credentialConfigured: true }] });
     fixture.detectChanges(); expect(fixture.nativeElement.textContent).not.toContain('test-secret'); fixture.destroy();
   });
+  it('finds projects by saved or current branch, name and GitLab ID without losing drafts or changing the team target', async () => {
+    const fixture = TestBed.createComponent(SettingsPageComponent);
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    const definition = { name: 'Портал', baseBranch: 'release', gitlabProjectId: '44', connectionId: 'git',
+      testCommand: 'npm test', lintCommand: 'npm run lint', maxFixAttempts: 2, timeoutSeconds: 60 };
+    const settings: SettingsViewDto = {
+      ...empty, revision: 1,
+      connections: [{ id: 'git', name: 'GitLab', origin: 'https://gitlab.test', revision: 1, credentialConfigured: true }],
+      projects: [
+        { id: 'other', revision: 1, desired: { ...definition, name: 'Склад', baseBranch: 'dev', gitlabProjectId: '34' },
+          enabled: false, status: 'draft' },
+        { id: 'site', revision: 2, desired: definition, status: 'pending', enabled: true,
+          active: { revision: 1, definition: { ...definition, baseBranch: 'main' }, cloneUrl: 'https://gitlab.test/team/site.git' } },
+      ],
+    };
+    http.expectOne('/api/settings').flush(settings);
+    fixture.detectChanges();
+    await Promise.resolve();
+    const search: HTMLInputElement = fixture.nativeElement.querySelector('[data-testid=settings-project-search]');
+    const component = fixture.componentInstance;
+    for (const query of ['ПОРТАЛ', ' main ', '44', 'release']) {
+      search.value = query;
+      search.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelectorAll('[data-testid=project-card]').length).toBe(1);
+      expect(fixture.nativeElement.querySelector('[data-testid=settings-agents]').getAttribute('href')).toContain('project=site');
+      expect(fixture.nativeElement.querySelector('[data-testid=create-for-project]')).toBeNull();
+    }
+    component.startProject(component.visibleProjects()[0]);
+    component.project.name = 'Черновик';
+    fixture.detectChanges();
+    await Promise.resolve(); // NgModel updates the control's disabled state in a microtask.
+    expect(search.disabled).toBeTrue();
+    component.refresh();
+    http.expectOne('/api/settings').flush({ ...settings, revision: 2 });
+    fixture.detectChanges();
+    expect(component.project.name).toBe('Черновик');
+    expect(component.projectSearch()).toBe('release');
+    expect(fixture.nativeElement.querySelector('[data-testid=settings-agents]')).toBeNull();
+    fixture.destroy();
+  });
   it('keeps the editing revision when another refresh observes a newer version', () => {
     const fixture = TestBed.createComponent(SettingsPageComponent); fixture.detectChanges();
     const http = TestBed.inject(HttpTestingController); http.expectOne('/api/settings').flush(empty);

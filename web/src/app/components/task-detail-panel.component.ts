@@ -161,42 +161,45 @@ const arrayText = (value: unknown): string | undefined =>
                 </div>
               </div>
 
+              @if (nextStep(); as step) {
+                <p class="next-step" data-testid="task-next-step"><i class="pi pi-info-circle" aria-hidden="true"></i>{{step}}</p>
+              }
               <div class="action-bar" aria-label="Действия с задачей">
-                <a pButton severity="secondary" size="small" data-testid="task-quality"
-                  [routerLink]="['/quality', response.task.id]">
-                  <i class="pi pi-shield" aria-hidden="true"></i> Отчёт о качестве
-                </a>
+                @if (mainAction(); as action) {
+                  <button pButton type="button" [attr.data-testid]="'command-' + action.command"
+                    [icon]="action.icon" [label]="action.label" size="small"
+                    [disabled]="submitting()" (click)="openCommand(action)"></button>
+                }
                 @if (canEditDraft(response.task)) {
                   <button pButton type="button" data-testid="edit-task-draft" icon="pi pi-pencil"
                     label="Редактировать черновик" severity="secondary" size="small" [disabled]="submitting()"
                     (click)="openDraftEditor(response.task)"></button>
                 }
-                <button
-                  pButton
-                  type="button"
-                  data-testid="preview-context-button"
-                  icon="pi pi-eye"
-                  label="Контекст агента"
-                  severity="secondary"
-                  [text]="true"
-                  size="small"
-                  (click)="openAgentContext()"
-                ></button>
-                @for (policy of visiblePolicies(response.task.status); track policy.command) {
-                  <button
-                    pButton
-                    type="button"
-                    [attr.data-testid]="'command-' + policy.command"
-                    [icon]="policy.icon"
-                    [label]="policy.label"
-                    [severity]="policy.command === 'cancel' ? 'danger' : 'secondary'"
-                    [text]="true"
-                    size="small"
-                    [pTooltip]="policy.help"
-                    tooltipPosition="bottom"
-                    [disabled]="submitting()"
-                    (click)="openCommand(policy)"
-                  ></button>
+                <a pButton [severity]="response.task.status === 'review' ? 'primary' : 'secondary'" size="small"
+                  data-testid="task-quality" [routerLink]="['/quality', response.task.id]">
+                  <i class="pi pi-shield" aria-hidden="true"></i> Отчёт о качестве
+                </a>
+                <button pButton type="button" data-testid="preview-context-button" icon="pi pi-eye"
+                  label="Контекст агента" severity="secondary" [text]="true" size="small" (click)="openAgentContext()"></button>
+                @if (cancelReady(); as action) {
+                  <button pButton type="button" [attr.data-testid]="commandVisibleDialog() ? null : 'command-cancel'"
+                    label="Отменить задачу" icon="pi pi-times" severity="danger" [text]="true" size="small"
+                    [disabled]="submitting()" (click)="openCommand(action)"></button>
+                }
+                @if (moreActions().length) {
+                  <details class="other-actions">
+                    <summary>Другие действия</summary>
+                    <div class="action-bar">
+                      @for (policy of moreActions(); track policy.command) {
+                        <button pButton type="button"
+                          [attr.data-testid]="commandVisibleDialog() && policy.command === 'cancel' ? null : 'command-' + policy.command"
+                          [icon]="policy.icon" [label]="policy.label"
+                          [severity]="policy.command === 'cancel' ? 'danger' : 'secondary'"
+                          [text]="true" size="small" [pTooltip]="policy.help" tooltipPosition="bottom"
+                          [disabled]="submitting()" (click)="openCommand(policy)"></button>
+                      }
+                    </div>
+                  </details>
                 }
               </div>
             </header>
@@ -204,6 +207,7 @@ const arrayText = (value: unknown): string | undefined =>
             @if (response.task.status === 'human_testing') {
               <section class="surface stack task-acceptance" aria-labelledby="task-acceptance-title">
                 <h3 id="task-acceptance-title">Ожидает приёмки</h3>
+                <p>Сверьте результат с критериями задачи. В отчёте о качестве можно посмотреть проверки и запросить доработку.</p>
                 @if (response.latestMergeRequest?.url || response.task.mergeRequestUrl; as mergeRequestUrl) {
                   <a class="external-link" [href]="mergeRequestUrl" target="_blank" rel="noreferrer">
                     Открыть Merge Request <i class="pi pi-external-link" aria-hidden="true"></i>
@@ -223,7 +227,7 @@ const arrayText = (value: unknown): string | undefined =>
 
             @if (openQuestions().length > 0) {
               <section class="surface stack task-questions" aria-labelledby="task-questions-title">
-                <h3 id="task-questions-title">{{ openQuestions().length === 1 ? 'Открытый вопрос' : 'Открытые вопросы' }}</h3>
+                <h3 id="task-questions-title">{{ openQuestions().length === 1 ? 'Вопрос команды' : 'Вопросы команды · ' + openQuestions().length }}</h3>
                 @for (question of openQuestions(); track question.id) {
                   <div class="question-block" [class.question-block--active]="currentQuestion()?.id === question.id && canAnswer()">
                     <div class="question-block__body">
@@ -235,10 +239,12 @@ const arrayText = (value: unknown): string | undefined =>
                     </div>
                     @if (question.options?.length) {
                       <div class="tag-row">
-                        @for (option of question.options; track option) {
+                        @for (option of question.options; track $index) {
                           @if (canAnswer()) {
                             <button pButton type="button" [attr.data-testid]="'answer-option-' + option"
-                              [label]="option" severity="secondary" size="small" (click)="selectQuestion(question, option)"></button>
+                              [attr.aria-pressed]="currentQuestion()?.id === question.id && answerControl.value === option"
+                              [disabled]="submitting()" [label]="option" severity="secondary" size="small"
+                              (click)="selectQuestion(question, option)"></button>
                           } @else {
                             <p-tag [value]="option" severity="secondary" />
                           }
@@ -250,15 +256,20 @@ const arrayText = (value: unknown): string | undefined =>
                         <div class="answer-grid" id="task-answer-form">
                           <label class="field" for="task-answer">
                             <span>Ваш ответ</span>
-                            <textarea pTextarea id="task-answer" data-testid="answer-textarea" rows="3"
-                              [formControl]="answerControl" placeholder="Введите ответ"></textarea>
+                            <textarea pTextarea id="task-answer" data-testid="answer-textarea" rows="2"
+                              [formControl]="answerControl" placeholder="Введите ответ" [readonly]="submitting()"
+                              aria-describedby="answer-hint"></textarea>
+                            <small id="answer-hint" class="muted">
+                              @if (answerControl.value && answerControl.invalid) { Введите минимум два символа. }
+                              @else { Можно сохранить ответ и продолжить работу позже. }
+                            </small>
                           </label>
                           <div class="action-bar">
-                            <button pButton type="button" data-testid="answer-button" label="Ответить"
-                              icon="pi pi-reply" [disabled]="answerControl.invalid || submitting()" (click)="submitAnswer(false)"></button>
                             <button pButton type="button" data-testid="answer-resume-button" label="Ответить и продолжить"
-                              icon="pi pi-play" severity="secondary" [disabled]="answerControl.invalid || submitting()"
+                              icon="pi pi-play" [disabled]="answerControl.invalid || submitting()"
                               (click)="confirmAnswerResume()"></button>
+                            <button pButton type="button" data-testid="answer-button" label="Только ответить"
+                              icon="pi pi-reply" severity="secondary" [disabled]="answerControl.invalid || submitting()" (click)="submitAnswer(false)"></button>
                           </div>
                         </div>
                       } @else {
@@ -284,8 +295,8 @@ const arrayText = (value: unknown): string | undefined =>
                 }
                 <p class="prewrap">{{ response.task.description || 'Описание не указано.' }}</p>
 
-                @if (response.task.acceptanceCriteria.length > 0) {
-                  <h4>Критерии приемки</h4>
+                @if (response.task.acceptanceCriteria.length > 0 && response.task.status !== 'human_testing') {
+                  <h4>Критерии приёмки</h4>
                   <ul class="compact-list">
                     @for (criterion of response.task.acceptanceCriteria; track $index) {
                       <li>{{ criterion }}</li>
@@ -376,14 +387,14 @@ const arrayText = (value: unknown): string | undefined =>
                       <div class="lease-row">
                         <div>
                           <strong>{{ lease.workerId }}</strong>
-                          <span>{{ lease.kind }}</span>
+                          <span>{{ lease.kind === 'task' ? 'Исполнитель задачи' : lease.kind === 'repository' ? 'Репозиторий' : lease.kind }}</span>
                         </div>
-                        <span>истекает {{ formatDate(lease.expiresAt) }}</span>
+                        <span>Резерв до {{ formatDate(lease.expiresAt) }}</span>
                       </div>
                     }
                   </div>
                 } @else {
-                  <p class="muted">Задача сейчас не выполняется воркером.</p>
+                  <p class="muted">Сейчас нет активного исполнителя.</p>
                 }
 
                 @if (response.task.latestAiSummary) {
@@ -395,11 +406,11 @@ const arrayText = (value: unknown): string | undefined =>
 
                 @if (response.latestValidation || response.task.latestValidationSummary) {
                   <div class="summary-block">
-                    <h4>Валидация</h4>
+                    <h4>Последняя проверка</h4>
                     @if (response.latestValidation) {
                       <p-tag
-                        [value]="response.latestValidation.status || 'неизвестно'"
-                        [severity]="response.latestValidation.status === 'passed' ? 'success' : 'danger'"
+                        [value]="response.latestValidation.status === 'passed' ? 'Пройдена' : response.latestValidation.status === 'failed' ? 'Ошибка' : 'Нет результата'"
+                        [severity]="response.latestValidation.status === 'passed' ? 'success' : response.latestValidation.status === 'failed' ? 'danger' : 'secondary'"
                       />
                       <p class="prewrap">{{ response.latestValidation.summary || response.latestValidation.diagnostic }}</p>
                       @for (gate of response.latestValidation.gates; track gate.id) {
@@ -419,7 +430,7 @@ const arrayText = (value: unknown): string | undefined =>
 
                 @if (response.latestMergeRequest || response.task.mergeRequestUrl) {
                   <div class="summary-block">
-                    <h4>Merge Request</h4>
+                    <h4>Изменения в GitLab</h4>
                     @if (response.latestMergeRequest?.url || response.task.mergeRequestUrl) {
                       <a
                         class="external-link"
@@ -427,7 +438,7 @@ const arrayText = (value: unknown): string | undefined =>
                         target="_blank"
                         rel="noreferrer"
                       >
-                        {{ response.latestMergeRequest?.title || response.task.mergeRequestUrl }}
+                        {{ response.latestMergeRequest?.title || 'Открыть Merge Request' }}
                         <i class="pi pi-external-link" aria-hidden="true"></i>
                       </a>
                     }
@@ -438,7 +449,7 @@ const arrayText = (value: unknown): string | undefined =>
                       </div>
                       <div>
                         <span class="field-label">Результат</span>
-                        <span>{{ response.latestMergeRequest?.outcome || 'Неизвестно' }}</span>
+                        <span>{{ response.latestMergeRequest?.outcome === 'created' ? 'Создан запрос' : response.latestMergeRequest?.outcome === 'reused' ? 'Обновлён запрос' : response.latestMergeRequest?.outcome || 'Неизвестно' }}</span>
                       </div>
                     </div>
                   </div>
@@ -447,7 +458,7 @@ const arrayText = (value: unknown): string | undefined =>
                 @if (response.diagnostics.repeatedValidationFailures > 0) {
                   <p-message
                     severity="warn"
-                    [text]="'Повторные ошибки валидации: ' + response.diagnostics.repeatedValidationFailures"
+                    [text]="'Повторные ошибки проверки · ' + response.diagnostics.repeatedValidationFailures"
                   />
                 }
               </section>
@@ -455,13 +466,13 @@ const arrayText = (value: unknown): string | undefined =>
 
             @if (response.children.length > 0) {
               <section class="surface stack">
-                <h3>Декомпозиция</h3>
+                <h3>Подзадачи</h3>
                 <div class="child-list">
                   @for (child of response.children; track child.id) {
                     <div class="child-row">
                       <div>
                         <a [routerLink]="['/', child.id]">{{ child.title }}</a>
-                        <div class="muted">{{ child.dependencyReason || 'Дочерняя зависимость' }}</div>
+                        <div class="muted">{{ child.dependencyReason || 'Связанная задача' }}</div>
                         <div class="tag-row">
                           <p-tag [value]="statusLabel(child.status)" [severity]="statusSeverity(child.status)" />
                           <p-tag [value]="child.externalMirrorStatus || 'internal_only'" severity="secondary" />
@@ -517,7 +528,7 @@ const arrayText = (value: unknown): string | undefined =>
               </section>
 
               <section class="surface stack">
-                <h3>Хронология</h3>
+                <h3>История событий</h3>
                 @if (response.task.events.length === 0) {
                   <p class="muted">Событий пока нет.</p>
                 } @else {
@@ -565,7 +576,7 @@ const arrayText = (value: unknown): string | undefined =>
         <p-message severity="error" [text]="contextError() || 'Не удалось загрузить контекст'" />
       } @else {
         <p class="muted">
-          Показаны разрешенные поля контекста задачи. Длинные значения в предпросмотре сокращены.
+          Здесь показана доступная вам часть данных, которые получит агент. Длинные значения сокращены.
         </p>
         <div class="preview-grid">
           @for (row of contextRows(); track row.label) {
@@ -593,7 +604,7 @@ const arrayText = (value: unknown): string | undefined =>
         <div class="stack">
           <p>{{ command.help }}</p>
           @if (command.child) {
-            <p class="muted">Дочерняя задача: {{ command.child.title }}</p>
+            <p class="muted">Подзадача · {{ command.child.title }}</p>
           }
           @if (command.answer; as answer) {
             <p class="prewrap">{{ answer.body }}</p>
@@ -651,7 +662,8 @@ const arrayText = (value: unknown): string | undefined =>
               pButton
               type="button"
               data-testid="command-confirm"
-              [label]="command.acceptance ? 'Подтвердить приёмку' : 'Подтвердить'"
+              [label]="command.acceptance ? 'Подтвердить приёмку' : command.command === 'cancel' ? 'Отменить задачу' : 'Подтвердить'"
+              [severity]="command.command === 'cancel' ? 'danger' : 'primary'"
               icon="pi pi-check"
               [disabled]="reasonMissing() || submitting() || acceptanceRefreshing() || acceptanceStale()"
               (click)="submitPendingCommand()"
@@ -673,14 +685,28 @@ const arrayText = (value: unknown): string | undefined =>
       font-size: clamp(1.2rem, 2vw, 1.65rem);
       line-height: 1.25;
     }
-    .detail-header .action-bar {
+    .detail-header > .action-bar {
       border-top: 1px solid var(--console-border);
-      padding-top: 8px;
+      padding-top: 12px;
+      min-width: 0;
     }
+    .stack { display: grid; align-content: start; gap: 12px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+    .stack p { margin: 0; }
+    .detail-header { grid-template-columns: minmax(0, 1fr); }
+    .next-step { margin: 0; color: var(--console-muted); display: flex; gap: 8px; align-items: baseline; }
+    .next-step i { color: var(--console-focus); }
+    .other-actions summary { cursor: pointer; font-weight: 600; color: var(--console-muted); padding: 8px; }
+    .other-actions[open] { flex: 1 1 100%; }
+    .other-actions .action-bar { padding: 6px; background: var(--console-panel-muted); border-radius: 8px; }
+    button[aria-pressed=true] { border-color: var(--console-focus); color: var(--console-focus); background: var(--console-panel); }
+    .task-questions button, .detail-header button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+    .answer-grid textarea { resize: vertical; }
+    .question-block, .answer-grid { grid-template-columns: minmax(0, 1fr); }
+    .detail-grid { align-items: start; }
     .detail-grid { grid-template-columns: minmax(0, 1fr); }
     .detail-panel--page .detail-grid { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
     .detail-grid > section, .field-grid > div { min-width: 0; overflow-wrap: anywhere; }
-    .task-questions { border-inline-start: 3px solid #a35709; }
+    .task-questions { border-inline-start: 3px solid var(--console-focus); }
     .task-acceptance { border-inline-start: 3px solid var(--console-focus); overflow-wrap: anywhere; }
     .task-acceptance > button, .task-acceptance > a { justify-self: start; }
     .acceptance-context { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
@@ -696,6 +722,12 @@ const arrayText = (value: unknown): string | undefined =>
     .task-context summary { cursor: pointer; font-weight: 600; }
     .task-context h4 { margin-block-start: 8px; }
     .eyebrow, .tag-row, .lease-row, .timeline-item__meta { overflow-wrap: anywhere; }
+    @media (max-width: 560px) {
+      .answer-grid .action-bar button { width: 100%; justify-content: center; }
+      .task-questions { padding-inline: 12px; }
+      .question-block { padding: 10px; }
+      .lease-row { flex-wrap: wrap; }
+    }
     @media (max-width: 980px) {
       .detail-panel--page .detail-grid { grid-template-columns: minmax(0, 1fr); }
     }
@@ -865,9 +897,56 @@ export class TaskDetailPanelComponent {
     return truncate(value, max);
   }
 
-  protected visiblePolicies(status: TaskStatusDto): CommandPolicy[] {
-    return TASK_COMMAND_POLICIES.filter((policy) => commandVisible(policy, status, this.session.session()));
-  }
+  private readonly actions = computed(() => {
+    const task = this.detail()?.task;
+    if (!task) return [];
+    return TASK_COMMAND_POLICIES
+      .filter(policy => commandVisible(policy, task.status, this.session.session()))
+      .map(policy => {
+        switch (policy.command) {
+          case 'mark-ready': return { ...policy, label: 'Поставить в очередь', help: 'Команда сможет взять эту задачу в работу.' };
+          case 'cancel': return { ...policy, label: 'Отменить задачу', help: 'Задача будет отменена. Укажите причину для команды.' };
+          case 'force-reanalysis': return { ...policy, label: 'Повторить анализ', help: 'Запрос на повторный анализ будет записан. Запуск может занять время.' };
+          default: return policy;
+        }
+      });
+  });
+
+  protected readonly mainAction = computed(() => {
+    const status = this.detail()?.task.status;
+    if (this.openQuestions().length) return;
+    const command = status === 'new' || status === 'triage' ? 'mark-ready'
+      : status === 'blocked' || status === 'awaiting_human' ? 'resume'
+      : status === 'failed' ? 'retry' : undefined;
+    return this.actions().find(policy => policy.command === command);
+  });
+
+  protected readonly cancelReady = computed(() => this.detail()?.task.status === 'ready'
+    ? this.actions().find(policy => policy.command === 'cancel') : undefined);
+  protected readonly moreActions = computed(() =>
+    this.actions().filter(policy => policy !== this.mainAction() && policy !== this.cancelReady()));
+
+  protected readonly nextStep = computed(() => {
+    const task = this.detail()?.task;
+    if (!task || this.openQuestions().length || task.status === 'human_testing') return '';
+    switch (task.status) {
+      case 'new':
+      case 'triage': return this.mainAction() ? 'Проверьте описание и критерии приёмки перед отправкой в очередь.' : 'Задача ещё не отправлена в очередь.';
+      case 'ready': return 'Задача в очереди. Выполнение начнётся, когда освободится подходящий исполнитель.';
+      case 'claimed': return 'Исполнитель взял задачу и готовится к работе.';
+      case 'analyzing': return 'Команда изучает задачу и репозиторий.';
+      case 'implementing': return 'Команда вносит изменения. Ход работы виден в истории событий.';
+      case 'validating': return 'Идут автоматические проверки. Результаты появятся в отчёте о качестве.';
+      case 'decomposing': return 'Команда разбивает работу на подзадачи.';
+      case 'review': return 'Проверьте отчёт о качестве и изменения в GitLab.';
+      case 'fixing_review': return 'Исполнитель исправляет замечания по результатам ревью.';
+      case 'awaiting_human':
+      case 'blocked': return this.mainAction() ? 'Когда препятствие устранено, возобновите задачу.' : 'Работа приостановлена до решения команды.';
+      case 'failed': return 'Проверьте причину ошибки в отчёте о качестве и истории событий.';
+      case 'done': return 'Задача завершена. Итоги доступны в отчёте о качестве.';
+      case 'cancelled': return 'Задача отменена.';
+    }
+  });
 
   protected canAnswer(): boolean {
     return canUseCapability(this.session.session(), 'canAnswer');
@@ -1105,7 +1184,7 @@ export class TaskDetailPanelComponent {
       command: 'resume',
       label: 'Ответить и продолжить',
       reason: 'recommended',
-      help: 'Записывает ответ вместе с командой возобновления, чтобы выполнение продолжилось.',
+      help: 'Команда получит ответ и запрос на возобновление работы.',
       answer,
     });
     this.reasonControl.reset('');

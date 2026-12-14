@@ -23,9 +23,29 @@ import { OperationsService } from '../services/operations.service';
 import { RepositoryDirectoryService } from '../services/repository-directory.service';
 import { SessionService } from '../services/session.service';
 import { TaskCommandName, TaskCommandService } from '../services/task-command.service';
-import { canUseCapability, formatDate, statusLabel, statusSeverity, truncate } from '../utils/task-ui';
+import { canUseCapability, formatDate, projectGoalPriorityLabel, statusLabel, statusSeverity, truncate } from '../utils/task-ui';
 
 const POLL_INTERVAL_MS = 15_000;
+// The human API bounds listTasks at 500 when building an operations snapshot.
+const SNAPSHOT_TASK_LIMIT = 500;
+const OPERATION_LABELS = new Map([
+  ['starting', 'Запуск'], ['idle', 'Свободен'], ['polling', 'Поиск задач'],
+  ['processing', 'В работе'], ['waiting', 'Ожидание'], ['error', 'Ошибка'],
+  ['shutting_down', 'Остановка'], ['internal_polling', 'Проверка очереди'],
+  ['fleet_polling', 'Проверка проектов'], ['picked', 'Задача получена'],
+  ['task_intake_review', 'Оценка задачи'], ['temporary_error', 'Временная ошибка'],
+  ['review_fix', 'Исправление замечаний'], ['waiting_for_answer', 'Ждёт ответа'],
+  ['resume', 'Возобновление'], ['manual_hold', 'На паузе'], ['implementation', 'Реализация'],
+  ['validation', 'Проверка'], ['publish', 'Публикация'], ['clarification', 'Уточнение'],
+  ['decomposition', 'Разбиение задачи'], ['self_review', 'Самопроверка'],
+  ['validation_recorded', 'Результаты проверки'], ['clarification_requested', 'Запрошено уточнение'],
+  ['task', 'Задача'], ['repository', 'Репозиторий'], ['passed', 'Пройдено'],
+  ['failed', 'Ошибка'], ['skipped', 'Пропущено'], ['analysis', 'Анализ'],
+]);
+
+export const operationLabel = (value?: string): string =>
+  value ? OPERATION_LABELS.get(value) ?? value : 'Нет данных';
+
 const HEARTBEAT_WARNING_SECONDS = 60;
 const HEARTBEAT_ERROR_SECONDS = 300;
 const HOLDABLE_STATUSES = new Set([
@@ -53,6 +73,7 @@ interface OperationsOverview {
   failedTasks: number;
   waitingForHuman: number;
   activeLeases: number;
+  taskCount: number;
 }
 
 interface OperationsAttentionRow {
@@ -194,7 +215,19 @@ export function buildOperationsAttention(
       <header class="page__header">
         <div>
           <h1>Операции</h1>
-          <p>Разберите вопросы и ошибки, затем проверьте состояние исполнителей и очередей.</p>
+          @if (snapshot(); as current) {
+            <p class="operations-status">
+              <span>Данные от {{ formatDate(current.generatedAt) }}</span>
+              @if (refreshError()) {
+                <p-tag value="Устаревший снимок" severity="warn" />
+                @if (lastRefreshAttempt(); as attempt) {
+                  <span>Последняя проверка {{ formatDate(attempt) }}</span>
+                }
+              } @else {
+                <span>Обновление каждые {{ pollSeconds }} с</span>
+              }
+            </p>
+          }
         </div>
         <div class="operations-header-actions">
           <label class="field operations-project">
@@ -225,18 +258,6 @@ export function buildOperationsAttention(
         </div>
       </header>
 
-      @if (snapshot(); as current) {
-        <div class="operations-status">
-          <span>Снимок от {{ formatDate(current.generatedAt) }}</span>
-          @if (refreshError()) {
-            <p-tag value="Устаревший снимок" severity="warn" />
-            @if (lastRefreshAttempt(); as attempt) {
-              <span>Последняя проверка {{ formatDate(attempt) }}</span>
-            }
-          }
-        </div>
-      }
-
       @if (error(); as message) {
         <p-message severity="error" [text]="message" />
       }
@@ -254,28 +275,35 @@ export function buildOperationsAttention(
           <span>Загрузка операций</span>
         </div>
       } @else if (snapshot()) {
-        <div class="metric-strip operations-overview">
+        <nav class="metric-strip operations-overview" aria-label="Очереди задач и разделы операций">
           <a class="metric operations-metric" routerLink="/" [queryParams]="queueParams('awaiting_human')" data-testid="operation-queue-waiting">
-            <span class="metric__label">Ждет человека</span>
+            <span class="metric__label">Ждут ответа <i class="pi pi-angle-right" aria-hidden="true"></i></span>
             <strong class="metric__value" [class.attention]="overview().waitingForHuman > 0">{{ overview().waitingForHuman }}</strong>
           </a>
           <a class="metric operations-metric" routerLink="/" [queryParams]="queueParams('failed')" data-testid="operation-queue-failed">
-            <span class="metric__label">Задачи с ошибкой</span>
+            <span class="metric__label">Задачи с ошибкой <i class="pi pi-angle-right" aria-hidden="true"></i></span>
             <strong class="metric__value" [class.failure]="overview().failedTasks > 0">{{ overview().failedTasks }}</strong>
           </a>
           <a class="metric operations-metric" routerLink="/" [queryParams]="queueParams('ready')" data-testid="operation-queue-ready">
-            <span class="metric__label">Готовая очередь</span>
+            <span class="metric__label">Готовая очередь <i class="pi pi-angle-right" aria-hidden="true"></i></span>
             <strong class="metric__value">{{ overview().readyDepth }}</strong>
           </a>
           <button type="button" class="metric operations-metric" (click)="focusSection(workersSection)">
-            <span class="metric__label">Активные воркеры</span>
+            <span class="metric__label">Активные воркеры <i class="pi pi-angle-down" aria-hidden="true"></i></span>
             <strong class="metric__value">{{ overview().activeWorkers }}</strong>
           </button>
           <button type="button" class="metric operations-metric" (click)="focusSection(leasesSection)">
-            <span class="metric__label">Активные аренды</span>
+            <span class="metric__label">Активные аренды <i class="pi pi-angle-down" aria-hidden="true"></i></span>
             <strong class="metric__value">{{ overview().activeLeases }}</strong>
           </button>
-        </div>
+          <button type="button" class="metric operations-metric" (click)="focusSection(queueSection)">
+            <span class="metric__label">Задач в снимке <i class="pi pi-angle-down" aria-hidden="true"></i></span>
+            <strong class="metric__value">{{ overview().taskCount }}</strong>
+          </button>
+        </nav>
+        @if (overview().taskCount >= snapshotLimit) {
+          <p-message severity="info" [text]="'Показаны данные по ' + snapshotLimit + ' задачам. В очереди могут быть и другие задачи.'" />
+        }
 
         <section class="surface operations-section" aria-labelledby="operations-attention-heading">
           <header class="section-header">
@@ -293,11 +321,7 @@ export function buildOperationsAttention(
                       <span class="operation-repeat">{{ repeatLabel(task) }}</span>
                     }
                   </div>
-                  @if (row.kind === 'waiting') {
-                    <strong>{{ task.title }}</strong>
-                  } @else {
-                    <a [routerLink]="['/', task.id]">{{ task.title }}</a>
-                  }
+                  <a [routerLink]="['/', task.id]">{{ task.title }}</a>
                   <p class="muted">
                     {{ repoLabel(task.repositoryName) }}
                     @if (row.kind === 'waiting') {
@@ -328,6 +352,7 @@ export function buildOperationsAttention(
                       [attr.data-testid]="'operation-retry-' + task.id"
                       icon="pi pi-refresh"
                       label="Повторить"
+                      [attr.aria-label]="'Повторить задачу ' + task.title"
                       (click)="openTaskAction(task, 'retry')"
                     ></button>
                   }
@@ -339,6 +364,7 @@ export function buildOperationsAttention(
                     [attr.data-testid]="'operation-details-' + task.id"
                     icon="pi pi-info-circle"
                     label="Детали"
+                    [attr.aria-label]="'Детали диагностики по задаче ' + task.title"
                     severity="secondary"
                     (click)="openDiagnostics(task, diagnosticsTrigger)"
                   ></button>
@@ -350,6 +376,7 @@ export function buildOperationsAttention(
                       [attr.data-testid]="'operation-hold-' + task.id"
                       icon="pi pi-pause"
                       label="Поставить на паузу"
+                      [attr.aria-label]="'Поставить на паузу задачу ' + task.title"
                       severity="secondary"
                       (click)="openTaskAction(task, 'hold')"
                     ></button>
@@ -380,40 +407,47 @@ export function buildOperationsAttention(
 
         <section #workersSection class="surface operations-section" aria-labelledby="operations-workers-heading" tabindex="-1">
           <header class="section-header">
-            <h2 id="operations-workers-heading">Пульс воркеров</h2>
+            <div>
+              <h2 id="operations-workers-heading">Пульс воркеров</h2>
+              <p>Если сигнал от исполнителя устарел, проверьте подключение и журнал ошибок.</p>
+            </div>
             <p-tag [value]="String(workerRows().length)" severity="secondary" />
           </header>
           <div class="operations-table" role="region" aria-label="Состояние воркеров" tabindex="0">
             <p-table [value]="workerRows()">
               <ng-template #header>
-                <tr>
+                <tr class="table-heading">
                   <th>Воркер</th>
                   <th>Состояние</th>
                   <th>Репозиторий</th>
                   <th>Текущая задача</th>
                   <th>Этап</th>
-                  <th>Возраст пульса</th>
+                  <th>Последний сигнал</th>
                   <th>Последняя ошибка</th>
                 </tr>
               </ng-template>
               <ng-template #body let-row>
-                <tr>
-                  <td>{{ row.worker.workerId }}</td>
-                  <td><p-tag [value]="row.worker.state || 'неизвестно'" [severity]="workerStateSeverity(row.worker.state)" /></td>
-                  <td>{{ repoLabel(row.worker.repositoryName) }}</td>
-                  <td>
+                <tr class="table-entry">
+                  <td data-label="Воркер">{{ row.worker.workerId }}</td>
+                  <td data-label="Состояние"><p-tag [value]="operationLabel(row.worker.state)" [title]="row.worker.state" [severity]="workerStateSeverity(row.worker.state)" /></td>
+                  <td data-label="Репозиторий">{{ repoLabel(row.worker.repositoryName) }}</td>
+                  <td data-label="Текущая задача">
                     @if (row.worker.currentTaskId) {
                       <a [routerLink]="['/', row.worker.currentTaskId]">{{ row.worker.currentTaskId }}</a>
                     } @else {
                       {{ row.worker.currentIssueKey || row.worker.issueKey || 'нет' }}
                     }
                   </td>
-                  <td>{{ row.worker.currentStage || row.worker.stage || 'ожидание' }}</td>
-                  <td>
-                    <p-tag [value]="heartbeatLabel(row.health)" [severity]="heartbeatSeverity(row.health)" />
-                    <span class="muted">{{ formatDuration(row.heartbeatAgeSeconds) }}</span>
+                  <td data-label="Этап"><span [title]="row.worker.currentStage || row.worker.stage || ''">{{ operationLabel(row.worker.currentStage || row.worker.stage) }}</span></td>
+                  <td data-label="Последний сигнал">
+                    <span class="heartbeat">
+                      <p-tag [value]="heartbeatLabel(row.health)" [severity]="heartbeatSeverity(row.health)" />
+                      @if (row.heartbeatAgeSeconds !== undefined) {
+                        <span class="muted">{{ formatDuration(row.heartbeatAgeSeconds) }} назад</span>
+                      }
+                    </span>
                   </td>
-                  <td>{{ truncate(row.worker.lastErrorSummary, 140) || 'нет' }}</td>
+                  <td data-label="Последняя ошибка">{{ truncate(row.worker.lastErrorSummary, 140) || 'нет' }}</td>
                 </tr>
               </ng-template>
               <ng-template #emptymessage>
@@ -426,37 +460,40 @@ export function buildOperationsAttention(
         <div class="operations-grid">
           <section #leasesSection class="surface operations-section" aria-labelledby="operations-leases-heading" tabindex="-1">
             <header class="section-header">
-              <h2 id="operations-leases-heading">Активные аренды</h2>
+              <div>
+                <h2 id="operations-leases-heading">Активные аренды</h2>
+                <p>Задачи и репозитории временно закреплены за исполнителями, чтобы избежать одновременных изменений.</p>
+              </div>
               <p-tag [value]="String(activeLeases().length)" severity="secondary" />
             </header>
             <div class="operations-table" role="region" aria-label="Таблица активных аренд" tabindex="0">
               <p-table [value]="activeLeases()">
                 <ng-template #header>
-                  <tr>
+                  <tr class="table-heading">
                     <th>Аренда</th>
                     <th>Тип</th>
                     <th>Задача</th>
                     <th>Репозиторий</th>
                     <th>Воркер</th>
                     <th>Истекает</th>
-                    <th>Пульс</th>
+                    <th>Последний сигнал</th>
                   </tr>
                 </ng-template>
                 <ng-template #body let-lease>
-                  <tr>
-                    <td>{{ lease.id }}</td>
-                    <td>{{ lease.kind }}</td>
-                    <td>
+                  <tr class="table-entry">
+                    <td data-label="Аренда">{{ lease.id }}</td>
+                    <td data-label="Тип"><span [title]="lease.kind">{{ operationLabel(lease.kind) }}</span></td>
+                    <td data-label="Задача">
                       @if (lease.taskId) {
                         <a [routerLink]="['/', lease.taskId]">{{ lease.taskId }}</a>
                       } @else {
                         нет
                       }
                     </td>
-                    <td>{{ repoLabel(lease.repositoryName) }}</td>
-                    <td>{{ lease.workerId }}</td>
-                    <td>{{ formatDate(lease.expiresAt) }}</td>
-                    <td>{{ formatDate(lease.heartbeatAt) }}</td>
+                    <td data-label="Репозиторий">{{ repoLabel(lease.repositoryName) }}</td>
+                    <td data-label="Воркер">{{ lease.workerId }}</td>
+                    <td data-label="Истекает">{{ formatDate(lease.expiresAt) }}</td>
+                    <td data-label="Последний сигнал">{{ formatDate(lease.heartbeatAt) }}</td>
                   </tr>
                 </ng-template>
                 <ng-template #emptymessage>
@@ -466,25 +503,28 @@ export function buildOperationsAttention(
             </div>
           </section>
 
-          <section class="surface operations-section" aria-labelledby="operations-queue-heading" tabindex="-1">
+          <section #queueSection class="surface operations-section" aria-labelledby="operations-queue-heading" tabindex="-1">
             <header class="section-header">
-              <h2 id="operations-queue-heading">Глубина очереди</h2>
+              <div>
+                <h2 id="operations-queue-heading">Глубина очереди</h2>
+                <p>Выберите репозиторий в строке, чтобы открыть задачи с этими фильтрами.</p>
+              </div>
               <p-tag [value]="String(queueDepth().length)" severity="secondary" />
             </header>
             <div class="operations-table" role="region" aria-label="Таблица глубины очереди" tabindex="0">
               <p-table [value]="queueDepth()">
                 <ng-template #header>
-                  <tr>
+                  <tr class="table-heading">
                     <th>Репозиторий</th>
                     <th>Очередь</th>
                     <th>Статус</th>
                     <th>Приоритет</th>
-                    <th>Глубина</th>
+                    <th>Задач</th>
                   </tr>
                 </ng-template>
                 <ng-template #body let-row>
-                  <tr>
-                    <td>
+                  <tr class="table-entry">
+                    <td data-label="Репозиторий">
                       @if (row.repositoryName !== 'unassigned') {
                         <a
                           class="operations-queue-link"
@@ -496,14 +536,14 @@ export function buildOperationsAttention(
                         {{ repoLabel(undefined) }}
                       }
                     </td>
-                    <td>{{ row.queue }}</td>
-                    <td><p-tag [value]="statusLabel(row.status)" [severity]="statusSeverity(row.status)" /></td>
-                    <td>{{ row.priority || 'не назначено' }}</td>
-                    <td>{{ row.depth }}</td>
+                    <td data-label="Очередь">{{ row.queue === 'unassigned' ? 'Не назначена' : row.queue }}</td>
+                    <td data-label="Статус"><p-tag [value]="statusLabel(row.status)" [severity]="statusSeverity(row.status)" /></td>
+                    <td data-label="Приоритет">{{ priorityLabel(row.priority) }}</td>
+                    <td data-label="Задач">{{ row.depth }}</td>
                   </tr>
                 </ng-template>
                 <ng-template #emptymessage>
-                  <tr><td colspan="5">Нет строк глубины очереди.</td></tr>
+                  <tr><td colspan="5">В очереди пока нет задач.</td></tr>
                 </ng-template>
               </p-table>
             </div>
@@ -512,8 +552,8 @@ export function buildOperationsAttention(
       } @else {
         <div class="empty-state surface">
           <i class="pi pi-server" aria-hidden="true"></i>
-          <h2>Нет операционного снимка</h2>
-          <p>Обновите страницу, чтобы загрузить данные операций воркеров и задач.</p>
+          <h2>Не удалось загрузить данные</h2>
+          <p>Проверьте подключение и нажмите «Обновить».</p>
         </div>
       }
     </section>
@@ -544,7 +584,7 @@ export function buildOperationsAttention(
                     <span>{{ diagnostic.failedAgentRuns }}</span>
                   </div>
                   <div>
-                    <span class="field-label">Повторные ошибки валидации</span>
+                    <span class="field-label">Неудачные проверки</span>
                     <span>{{ diagnostic.repeatedValidationFailures }}</span>
                   </div>
                   <div>
@@ -558,17 +598,23 @@ export function buildOperationsAttention(
               </div>
 
               <div class="summary-block">
-                <h3>Валидация</h3>
+                <h3>Последняя проверка</h3>
                 @if (diagnostic.latestValidation) {
                   <div class="tag-row">
-                    <p-tag [value]="diagnostic.latestValidation.status" [severity]="diagnostic.latestValidation.status === 'failed' ? 'danger' : 'success'" />
+                    <p-tag [value]="operationLabel(diagnostic.latestValidation.status)"
+                      [severity]="diagnostic.latestValidation.status === 'passed' ? 'success' : statusSeverity(diagnostic.latestValidation.status)" />
                     @if (diagnostic.latestValidation.workerId) {
                       <span>{{ diagnostic.latestValidation.workerId }}</span>
                     }
                   </div>
-                  <p class="prewrap">{{ truncate(diagnostic.latestValidation.summary || diagnostic.latestValidation.diagnostic, 900) }}</p>
+                  @if (diagnostic.latestValidation.summary; as summary) {
+                    <p>{{ truncate(summary, 300) }}</p>
+                  }
+                  @if (diagnostic.latestValidation.diagnostic && diagnostic.latestValidation.diagnostic !== diagnostic.latestValidation.summary) {
+                    <p class="prewrap">{{ truncate(diagnostic.latestValidation.diagnostic, 900) }}</p>
+                  }
                 } @else {
-                  <p class="muted">В этом снимке нет сводки валидации.</p>
+                  <p class="muted">Результатов проверки пока нет.</p>
                 }
               </div>
             </div>
@@ -590,7 +636,7 @@ export function buildOperationsAttention(
                   @for (event of diagnostic.recentEvents; track event.id || event.kind + event.createdAt) {
                     <div class="timeline-item">
                       <div class="timeline-item__meta">
-                        <strong>{{ statusLabel(event.kind) }}</strong>
+                        <strong>{{ eventLabel(event.kind) }}</strong>
                         <span>{{ formatDate(event.createdAt) }}</span>
                       </div>
                       @if (event.message) {
@@ -613,14 +659,21 @@ export function buildOperationsAttention(
     <p-dialog
       [header]="pendingAction()?.label || 'Подтвердите операцию'"
       [visible]="commandDialogVisible()"
-      (visibleChange)="commandDialogVisible.set($event)"
+      (visibleChange)="!$event && closeCommandDialog()"
+      [closable]="!submitting()"
+      [closeOnEscape]="!submitting()"
+      closeAriaLabel="Закрыть подтверждение"
       [modal]="true"
       [style]="{ width: 'min(560px, 94vw)' }"
     >
-      <div data-testid="operation-command-dialog">
       @if (pendingAction(); as action) {
-        <div class="stack">
-          <p>{{ action.task.title }}</p>
+        <div class="stack" data-testid="operation-command-dialog">
+          <strong>{{ action.task.title }}</strong>
+          @if (action.command === 'retry') {
+            <span>Задача вернётся в очередь на повторный запуск. Перед этим убедитесь, что причина ошибки устранена.</span>
+          } @else {
+            <span>Задача останется на паузе, пока её не возобновят из карточки.</span>
+          }
           @if (commandError(); as message) {
             <p-message severity="error" [text]="message" />
           }
@@ -630,98 +683,33 @@ export function buildOperationsAttention(
               pTextarea
               data-testid="operation-reason"
               autofocus
+              required
               rows="4"
               [formControl]="reasonControl"
-              placeholder="Укажите причину оператора"
+              [placeholder]="action.command === 'retry' ? 'Что изменилось после сбоя?' : 'Почему нужно приостановить работу?'"
             ></textarea>
+            @if (reasonControl.invalid && (reasonControl.dirty || reasonControl.touched)) {
+              <span class="error-text" role="alert">Опишите причину действия.</span>
+            }
           </label>
           <div class="action-bar action-bar--end">
-            <button pButton type="button" data-testid="operation-cancel" label="Отмена" severity="secondary" (click)="closeCommandDialog()"></button>
+            <button pButton type="button" data-testid="operation-cancel" [disabled]="submitting()" label="Отмена" severity="secondary" (click)="closeCommandDialog()"></button>
             <button
               pButton
               type="button"
               data-testid="operation-confirm"
               icon="pi pi-check"
-              label="Подтвердить"
+              [label]="action.command === 'retry' ? 'Вернуть в очередь' : 'Поставить на паузу'"
+              [loading]="submitting()"
               [disabled]="reasonControl.invalid || submitting()"
               (click)="submitTaskAction()"
             ></button>
           </div>
         </div>
       }
-      </div>
     </p-dialog>
   `,
-  styles: [`
-    .operations-status, .operations-metric { min-width: 0; }
-    .operations-status { flex-wrap: wrap; }
-    .operations-header-actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      align-items: end;
-    }
-    .operations-project { flex: 1 1 200px; min-width: 0; max-width: 340px; }
-    .operations-project select {
-      width: 100%;
-      min-height: 40px;
-      padding-inline: 10px;
-      border: 1px solid var(--console-border);
-      border-radius: 8px;
-      background: var(--console-panel);
-      color: var(--console-text);
-    }
-    .operations-overview { grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr)); }
-    .operations-metric {
-      text-align: left;
-      text-decoration: none;
-      color: var(--console-text);
-      cursor: pointer;
-    }
-    .operations-metric:hover { border-color: var(--console-focus); }
-    .operations-metric .metric__value { font-size: 1.5rem; }
-    .operations-metric .attention { color: #814408; }
-    .operations-metric .failure { color: #b42318; }
-    .operations-section {
-      overflow: visible;
-      scroll-margin-block-start: 6rem;
-    }
-    .operations-table { max-width: 100%; overflow-x: auto; }
-    .operations-table p-table { display: block; min-width: 42rem; }
-    .operations-table th, .operations-table td { padding: .65rem .75rem; }
-    .operations-table td { overflow-wrap: anywhere; }
-    .operation-tasks { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
-    .operation-tasks__empty { padding: 8px 0; }
-    .operation-task {
-      display: grid;
-      gap: 10px;
-      min-width: 0;
-      padding: 12px;
-      border: 1px solid var(--console-border);
-      border-radius: 8px;
-      background: var(--console-panel-muted);
-    }
-    .operation-task__main { min-width: 0; overflow-wrap: anywhere; }
-    .operation-task__main > a, .operations-queue-link { color: var(--console-link); font-weight: 650; }
-    .operation-task__main > .tag-row { margin-bottom: 6px; }
-    .operation-task__main p { margin: 4px 0 0; }
-    .operation-repeat { font-weight: 600; color: var(--console-muted); }
-    .operation-history summary { cursor: pointer; color: var(--console-link); font-weight: 650; }
-    .operation-history .operation-tasks { margin-top: 10px; }
-
-    @media (min-width: 820px) {
-      .operation-task { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-    }
-    .operations-diagnostics { display: grid; gap: 16px; overflow-wrap: anywhere; }
-    .operations-diagnostics h2 { margin: 0; font-size: 1.2rem; }
-
-    @media (max-width: 520px) {
-      .operations-overview { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-      .operations-metric { min-height: 54px; gap: 2px; padding: 4px 7px; }
-      .operations-metric .metric__label { font-size: .75rem; line-height: 1.15; }
-      .operations-metric .metric__value { font-size: 1.125rem; line-height: 1.1; }
-    }
-  `],
+  styleUrl: './operations-page.component.scss',
 })
 export class OperationsPageComponent implements OnInit {
   private readonly operations = inject(OperationsService);
@@ -746,12 +734,13 @@ export class OperationsPageComponent implements OnInit {
   protected readonly commandDialogVisible = signal(false);
   protected readonly reasonControl = new FormControl('', {
     nonNullable: true,
-    validators: [Validators.required],
+    validators: [Validators.required, Validators.pattern(/\S/)],
   });
 
   protected readonly overview = computed<OperationsOverview>(() => {
     const snapshot = this.snapshot();
     return {
+      taskCount: snapshot?.queueDepth.reduce((sum, row) => sum + row.depth, 0) ?? 0,
       activeWorkers: snapshot?.workers.filter((worker) => worker.state !== 'shutting_down').length ?? 0,
       readyDepth:
         snapshot?.queueDepth
@@ -919,14 +908,15 @@ export class OperationsPageComponent implements OnInit {
 
   protected submitTaskAction(): void {
     const action = this.pendingAction();
-    if (!action || this.reasonControl.invalid) {
+    if (!action || this.reasonControl.invalid || this.submitting()) {
       this.reasonControl.markAsTouched();
       return;
     }
     this.submitting.set(true);
     this.commandError.set(undefined);
     this.commands
-      .run(action.task.id, action.command, { reason: this.reasonControl.value.trim() })
+      .run(action.task.id, action.command, { reason: this.reasonControl.value.trim(), expectedStatus: action.task.status })
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: () => {
           this.closeCommandDialog();
@@ -966,16 +956,12 @@ export class OperationsPageComponent implements OnInit {
   }
 
   protected waitingSummary(task: TaskSummaryDto): string {
-    const diagnostic = this.diagnosticFor(task);
-    return (
-      truncate(
-        diagnostic?.latestQuestion?.summary ||
-          diagnostic?.latestQuestion?.blockingReason ||
-          diagnostic?.latestQuestion?.question ||
-          task.blockerReason,
-        220,
-      ) || 'Ожидается ответ человека'
-    );
+    const question = this.diagnosticFor(task)?.latestQuestion;
+    const context = question?.summary || question?.blockingReason || task.blockerReason;
+    if (question?.question && question.question !== context) {
+      return truncate([question.question, context].filter(Boolean).join(' '), 220);
+    }
+    return truncate(context, 220) || 'Ожидается ответ человека';
   }
 
   protected repeatLabel(task: TaskSummaryDto): string {
@@ -1064,6 +1050,16 @@ export class OperationsPageComponent implements OnInit {
   }
 
   protected readonly String = String;
+  protected readonly pollSeconds = POLL_INTERVAL_MS / 1000;
+  protected readonly snapshotLimit = SNAPSHOT_TASK_LIMIT;
+  protected readonly operationLabel = operationLabel;
+  protected readonly eventLabel = (kind: string) => OPERATION_LABELS.get(kind) ?? statusLabel(kind);
+
+  protected priorityLabel(priority?: string): string {
+    if (!priority || priority === 'unassigned') return 'Не назначен';
+    const label = projectGoalPriorityLabel(priority);
+    return label === priority ? label : `${label} (${priority})`;
+  }
 
   private load(initial: boolean): void {
     if (this.loading() || this.refreshing()) {

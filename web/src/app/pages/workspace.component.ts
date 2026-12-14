@@ -1,4 +1,4 @@
-import { Component, DestroyRef, effect, inject, signal, untracked } from '@angular/core';
+import { Component, DestroyRef, effect, ElementRef, inject, signal, untracked, viewChild } from '@angular/core';
 import { HttpClient, HttpEventType } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -42,6 +42,8 @@ export class WorkspaceComponent {
   readonly error = signal('');
   readonly status = statusLabel;
   readonly date = formatDate;
+  readonly message = viewChild<ElementRef<HTMLTextAreaElement>>('composerInput');
+  focusComposer(): void { this.message()?.nativeElement.focus(); }
   repository = '';
   question = '';
   plan = '';

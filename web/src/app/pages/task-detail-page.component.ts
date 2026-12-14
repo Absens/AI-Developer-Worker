@@ -9,7 +9,7 @@ import { TaskDetailPanelComponent } from '../components/task-detail-panel.compon
   selector: 'app-task-detail-page',
   imports: [RouterLink, TaskDetailPanelComponent],
   template: `
-    <section class="page">
+    <section class="page task-page">
       @if (returnTarget(); as target) {
         <a class="queue-return" [routerLink]="target.route" [queryParams]="target.params" [attr.data-testid]="target.testId">
           <i class="pi pi-arrow-left" aria-hidden="true"></i> {{ target.label }}
@@ -19,13 +19,14 @@ import { TaskDetailPanelComponent } from '../components/task-detail-panel.compon
     </section>
   `,
   styles: `
+    .task-page { grid-template-columns: minmax(0, 1fr); gap: 10px; }
     .queue-return {
       color: var(--console-link);
       display: inline-flex;
       align-items: center;
       gap: 8px;
       justify-self: start;
-      min-height: 36px;
+      min-height: 40px;
       font-weight: 600;
       text-decoration: none;
     }

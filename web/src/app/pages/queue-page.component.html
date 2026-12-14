@@ -1,0 +1,166 @@
+<section class="page queue-page" data-testid="queue-page" [class.queue-page--selected]="selectedId()">
+  <header class="page__header queue-header">
+    <div>
+      <h1>Очередь задач</h1>
+      <p>Выберите задачу, чтобы посмотреть ход работы и ответить команде.</p>
+    </div>
+    @if (canCreateTask()) {
+      <a pButton routerLink="/new" [queryParams]="queueQuery()['repository'] ? { project: queueQuery()['repository'] } : null"
+        icon="pi pi-plus" label="Создать задачу" data-testid="queue-create-task"></a>
+    }
+  </header>
+
+  <div class="queue-layout" data-testid="queue-layout">
+    <div class="queue-left">
+      <form class="surface queue-filters" [formGroup]="filters" aria-label="Фильтры задач" (ngSubmit)="applyFilters()">
+        <div class="shortcuts" role="group" aria-label="Быстрые фильтры">
+          @for (item of shortcuts; track item.id) {
+            <button type="button" class="shortcut" [attr.data-testid]="'queue-filter-' + item.id"
+              [attr.aria-pressed]="activeShortcut() === item.id" (click)="applyShortcut(item.statuses)">
+              <i class="pi" [class]="item.icon" aria-hidden="true"></i>{{ item.label }}
+            </button>
+          }
+        </div>
+        <div class="queue-filter-main">
+          <label class="queue-search">
+            <i class="pi pi-search" aria-hidden="true"></i>
+            <input pInputText aria-label="Поиск задач" id="queue-search" data-testid="queue-search"
+              type="search" formControlName="search" placeholder="Название, ID или путь GitLab" maxlength="200" />
+          </label>
+          <p-select inputId="queue-repository" data-testid="queue-repository" ariaLabel="Репозиторий"
+            formControlName="repository" [options]="repositoryOptions()" optionLabel="label" optionValue="id"
+            placeholder="Все репозитории" [filter]="true" ariaFilterLabel="Поиск репозитория"
+            emptyFilterMessage="Репозитории не найдены" appendTo="body" />
+          <button pButton type="button" icon="pi pi-sliders-h" severity="secondary" [outlined]="true"
+            [label]="extraFilterCount() ? 'Фильтры (' + extraFilterCount() + ')' : 'Фильтры'"
+            [attr.aria-expanded]="showExtraFilters()" aria-controls="queue-extra-filters"
+            data-testid="queue-more-filters" (click)="showExtraFilters.set(!showExtraFilters())"></button>
+        </div>
+        <div class="queue-extra-filters" id="queue-extra-filters" [hidden]="!showExtraFilters()">
+          <label class="field" for="queue-status">
+            <span>Статус</span>
+            <p-multiselect inputId="queue-status" formControlName="status" ariaLabel="Статус"
+              [options]="statusOptions" optionLabel="label" optionValue="value" placeholder="Любой статус"
+              [maxSelectedLabels]="1" selectedItemsLabel="Выбрано: {0}" [showClear]="true" appendTo="body" />
+          </label>
+          <label class="field">
+            <span>Очередь</span>
+            <input pInputText formControlName="queue" placeholder="Например, DEV" />
+          </label>
+          <label class="field">
+            <span>Приоритет</span>
+            <input pInputText formControlName="priority" placeholder="Например, high" />
+          </label>
+          <label class="field">
+            <span>Исполнитель</span>
+            <input pInputText formControlName="worker" placeholder="ID воркера" />
+          </label>
+          <label class="field">
+            <span>Тег</span>
+            <input pInputText formControlName="tag" placeholder="Например, ai_dev" />
+          </label>
+        </div>
+      </form>
+
+      <div class="queue-list-toolbar">
+        <span class="muted" role="status">
+          @if (loading()) {
+            Обновляем очередь…
+          } @else if (!error() || tasks().length) {
+            {{ nextCursor() ? 'Загружено задач' : 'Задач' }}: {{ tasks().length }}
+          }
+        </span>
+        @if (hasFilters()) {
+          <button pButton type="button" data-testid="queue-reset-filters" label="Сбросить" severity="secondary"
+            [text]="true" (click)="resetFilters()"></button>
+        }
+        <button pButton type="button" data-testid="queue-refresh" icon="pi pi-refresh" label="Обновить"
+          severity="secondary" [text]="true" [disabled]="loading()" (click)="loadTasks()"></button>
+      </div>
+      @if (error(); as message) {
+        <p-message severity="error" text="Не удалось обновить очередь. {{ message }}" />
+      }
+      <div class="queue-groups" [attr.aria-busy]="loading()">
+        @if (loading() && !tasks().length) {
+          <div class="surface queue-group" aria-hidden="true">
+            <p-skeleton width="9rem" height="1rem" />
+            <p-skeleton height="3.25rem" />
+            <p-skeleton height="3.25rem" />
+          </div>
+        } @else if (visibleGroups().length === 0 && !error()) {
+          <div class="empty-state surface">
+            <i class="pi pi-inbox" aria-hidden="true"></i>
+            <h2>{{ hasFilters() ? 'Задачи не найдены' : 'Очередь пока пуста' }}</h2>
+            @if (hasFilters()) {
+              <p>Измените запрос или сбросьте фильтры.</p>
+            } @else if (canCreateTask()) {
+              <p>Нажмите «Создать задачу», чтобы передать первое задание команде.</p>
+            }
+          </div>
+        } @else {
+          @for (group of visibleGroups(); track group.status) {
+            <section class="surface queue-group">
+              <header class="queue-group__header">
+                <h2>
+                  <button type="button" [id]="'toggle-group-' + group.status" (click)="toggleGroup(group.status)"
+                    [attr.aria-expanded]="!collapsed().has(group.status)" [attr.aria-controls]="'group-' + group.status">
+                    <i class="pi" [class]="collapsed().has(group.status) ? 'pi-chevron-right' : 'pi-chevron-down'" aria-hidden="true"></i>
+                    <span class="queue-status-dot" [attr.data-severity]="statusSeverity(group.status)" aria-hidden="true"></span>
+                    {{ group.status === 'other' ? 'Другое' : statusLabel(group.status) }}
+                  </button>
+                </h2>
+                <span class="queue-group-count">{{ group.tasks.length }}</span>
+                @if (actionHints[group.status]; as hint) { <span class="hint">{{ hint }}</span> }
+              </header>
+              <div class="task-row-list" [id]="'group-' + group.status" [hidden]="collapsed().has(group.status)">
+                @for (task of group.tasks; track task.id) {
+                  <button type="button" class="task-row" [id]="'queue-task-' + task.id"
+                    [attr.data-testid]="'task-row-' + task.id" [class.task-row--selected]="task.id === selectedId()"
+                    [attr.aria-expanded]="task.id === selectedId()" aria-controls="queue-task-panel"
+                    (click)="selectTask(task.id, $event)">
+                    <span class="task-row__body">
+                      <span class="task-row__title">{{ task.title }}</span>
+                      @if (task.blockerReason || task.latestValidationSummary) {
+                        <span class="task-row__summary">{{ truncate(task.blockerReason || task.latestValidationSummary, 140) }}</span>
+                      }
+                    </span>
+                    <span class="task-row__meta">
+                      <span class="task-id">{{ task.id }}</span>
+                      @if (task.repositoryName) { <span>{{ repositories.repoLabel(task.repositoryName) }}</span> }
+                      @if (group.status === 'other') {
+                        <p-tag [value]="statusLabel(task.status)" [severity]="statusSeverity(task.status)" />
+                      }
+                      @if (task.priority && task.priority !== 'normal') {
+                        <span class="priority">{{ priorityLabel(task.priority) }}</span>
+                      }
+                    </span>
+                    <time class="task-row__time" [attr.datetime]="task.updatedAt">{{ formatDate(task.updatedAt) }}</time>
+                    <i class="pi pi-chevron-right task-row__chevron" aria-hidden="true"></i>
+                  </button>
+                }
+              </div>
+            </section>
+          }
+        }
+      </div>
+      @if (nextCursor(); as cursor) {
+        <div class="action-bar">
+          <button pButton type="button" label="Показать ещё" severity="secondary" data-testid="queue-more-tasks"
+            [disabled]="loading()" (click)="loadTasks(cursor)"></button>
+        </div>
+      }
+    </div>
+
+    <aside class="queue-right" id="queue-task-panel" aria-label="Детали выбранной задачи" [hidden]="!selectedId()">
+      @if (selectedId(); as taskId) {
+        <div class="queue-detail-actions">
+          <button pButton id="queue-back" type="button" icon="pi pi-arrow-left" label="К очереди"
+            severity="secondary" [text]="true" data-testid="queue-back" (click)="clearSelection()"></button>
+          <a pButton [routerLink]="['/', taskId]" [queryParams]="queueQuery()" icon="pi pi-external-link"
+            label="Открыть карточку" severity="secondary" [text]="true" data-testid="queue-open-task"></a>
+        </div>
+        <app-task-detail-panel [taskId]="taskId" (taskChanged)="loadTasks()" />
+      }
+    </aside>
+  </div>
+</section>

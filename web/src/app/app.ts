@@ -1,7 +1,7 @@
 import { FormsModule } from '@angular/forms';
 import { InputTextModule } from 'primeng/inputtext';
 import { AdminCredentialService } from './services/admin-credential.service';
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal, viewChild, ElementRef, HostListener } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { ButtonModule } from 'primeng/button';
@@ -15,10 +15,9 @@ import { SessionRoleDto } from './models/human-api.dto';
 import { SessionService } from './services/session.service';
 import { canUseCapability } from './utils/task-ui';
 
-interface NavItem {
-  label: string;
-  icon: string;
-  route: string;
+import { QuickSearchComponent, type Destination } from './components/quick-search.component';
+
+interface NavItem extends Destination {
   testId: string;
   capability?: string;
 }
@@ -38,6 +37,7 @@ const ROLE_LABELS: Record<SessionRoleDto, string> = {
     ConfirmDialogModule,
     MessageModule,
     RouterLink,
+    QuickSearchComponent,
     RouterOutlet,
     TagModule,
     ToastModule,
@@ -66,48 +66,45 @@ export class App {
   }
 
   protected readonly sessionService = inject(SessionService);
-  protected readonly navItems: NavItem[] = [
-    { label: 'Очередь', icon: 'pi pi-list', route: '/', testId: 'nav-queue', capability: 'canReadTasks' },
-    { label: 'AI-команда', icon: 'pi pi-objects-column', route: '/command-center', testId: 'nav-command-center', capability: 'canReadOperations' },
-    {
-      label: 'Новая задача',
-      icon: 'pi pi-plus-circle',
-      route: '/new',
-      testId: 'nav-create',
-      capability: 'canCreateTask',
-    },
-    { label: 'AI Quality Center', icon: 'pi pi-shield', route: '/quality', testId: 'nav-quality', capability: 'canReadTasks' },
-    { label: 'AI Workspace', icon: 'pi pi-comments', route: '/workspace', testId: 'nav-workspace', capability: 'canUseWorkspace' },
-    {
-      label: 'Предложения',
-      icon: 'pi pi-verified',
-      route: '/proposals',
-      testId: 'nav-proposals',
-      capability: 'canReadTasks',
-    },
-    {
-      label: 'Цели',
-      icon: 'pi pi-sitemap',
-      route: '/goals',
-      testId: 'nav-goals',
-      capability: 'canReadProjectGoals',
-    },
-    {
-      label: 'Операции',
-      icon: 'pi pi-server',
-      route: '/operations',
-      testId: 'nav-operations',
-      capability: 'canReadOperations',
-    },
-    { label: 'Конструктор агентов', icon: 'pi pi-users', route: '/agents', testId: 'nav-agents', capability: 'canManageSettings' },
-    { label: 'Настройки', icon: 'pi pi-cog', route: '/settings', testId: 'nav-settings', capability: 'canManageSettings' },
+  private readonly menuButton = viewChild<ElementRef<HTMLButtonElement>>('menuButton');
+  private readonly navItems: NavItem[] = [
+    { group: 'Работа', label: 'Очередь задач', icon: 'pi pi-list', route: '/', testId: 'nav-queue', capability: 'canReadTasks' },
+    { group: 'Работа', label: 'AI-команда', icon: 'pi pi-objects-column', route: '/command-center',
+      testId: 'nav-command-center', capability: 'canReadOperations', keywords: 'центр управления агенты аналитика расходы память' },
+    { group: 'Работа', label: 'Новая задача', icon: 'pi pi-plus-circle', route: '/new',
+      testId: 'nav-create', capability: 'canCreateTask', keywords: 'создать задачу' },
+    { group: 'Работа', label: 'Приёмка', icon: 'pi pi-shield', route: '/quality',
+      testId: 'nav-quality', capability: 'canReadTasks', keywords: 'AI Quality Center приемка качество результат проверки ревью' },
+    { group: 'Планирование', label: 'Обсуждения', icon: 'pi pi-comments', route: '/workspace',
+      testId: 'nav-workspace', capability: 'canUseWorkspace', keywords: 'AI Workspace чат диалоги Codex' },
+    { group: 'Планирование', label: 'Цели проекта', icon: 'pi pi-sitemap', route: '/goals',
+      testId: 'nav-goals', capability: 'canReadProjectGoals', keywords: 'стратегия' },
+    { group: 'Планирование', label: 'Предложения', icon: 'pi pi-verified', route: '/proposals',
+      testId: 'nav-proposals', capability: 'canReadTasks' },
+    { group: 'Управление', label: 'Операции', icon: 'pi pi-server', route: '/operations',
+      testId: 'nav-operations', capability: 'canReadOperations', keywords: 'ошибки воркеры мониторинг исполнители' },
+    { group: 'Управление', label: 'Конструктор агентов', icon: 'pi pi-users', route: '/agents',
+      testId: 'nav-agents', capability: 'canManageSettings', keywords: 'модели состав команды' },
+    { group: 'Управление', label: 'Настройки', icon: 'pi pi-cog', route: '/settings',
+      testId: 'nav-settings', capability: 'canManageSettings', keywords: 'проекты Telegram GitLab' },
   ];
   protected readonly visibleNavItems = computed(() => {
     const session = this.sessionService.session();
-    return this.navItems.filter(
-      (item) => !item.capability || canUseCapability(session, item.capability),
-    );
+    return this.navItems.filter(item => !item.capability || canUseCapability(session, item.capability));
   });
+  protected readonly groups = computed(() => {
+    const items = this.visibleNavItems();
+    return [...new Set(items.map(item => item.group))].map(group => ({
+      name: group, items: items.filter(item => item.group === group),
+    }));
+  });
+
+  @HostListener('document:keydown.escape')
+  protected dismissMenu(): void {
+    if (!this.menuOpen() || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
+    this.menuOpen.set(false);
+    this.menuButton()?.nativeElement.focus();
+  }
 
   constructor() {
     this.updateActiveSection();
