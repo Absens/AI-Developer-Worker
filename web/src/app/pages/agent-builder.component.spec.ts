@@ -91,6 +91,35 @@ describe('Agent builder', () => {
     expect(component.drafts().length).toBe(1);
   });
 
+  it('focuses the selected draft and returns to the template when the last agent is removed', async () => {
+    const fixture = open();
+    const component = fixture.componentInstance;
+    const page: HTMLElement = fixture.nativeElement;
+    const renderFrame = async () => {
+      fixture.detectChanges();
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    };
+    component.add();
+    component.update({ name: 'Профиль A' });
+    component.add();
+    component.update({ name: 'Профиль Б' });
+    await renderFrame();
+    const first = page.querySelector<HTMLButtonElement>('[data-testid=agent-0]')!;
+    first.focus();
+    first.click();
+    await renderFrame();
+    expect(document.activeElement).toBe(page.querySelector('#agent-name'));
+    expect(component.current().name).toBe('Профиль A');
+    expect(component.drafts()[1].name).toBe('Профиль Б');
+    for (let i = 0; i < 2; i++) {
+      component.deleting = true;
+      component.remove();
+      await renderFrame();
+    }
+    expect(document.activeElement).toBe(page.querySelector('#agent-template'));
+    expect(component.dirty()).toBeFalse();
+  });
+
   it('keeps planner and reviewer read-only, with one active profile per role', () => {
     const component = open().componentInstance;
     component.template = 'reviewer';

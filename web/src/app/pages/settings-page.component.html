@@ -2,7 +2,7 @@
   <header class="page__header">
     <div>
       <h1>Настройки и проекты</h1>
-      <p>Управляйте подключениями GitLab и проектами, доступными исполнителю.</p>
+      <p>Изменения вступают в силу между запусками задач.</p>
     </div>
     <button pButton type="button" icon="pi pi-refresh" label="Обновить состояние" severity="secondary"
       (click)="refresh()" [disabled]="busy() || refreshing()"></button>
@@ -27,162 +27,36 @@
         @if (!settings.connections.length) {
           <p>Подключите GitLab, чтобы выбрать репозиторий для первого проекта.</p>
         } @else {
-          <p>GitLab подключён. Добавьте проект, затем включите его для выполнения задач.</p>
-        }
-      </section>
-    }
-
-    @if (settings.agents; as state) {
-      <section class="surface settings-panel" aria-label="Агенты">
-        <div class="settings-section-header">
-          <div>
-            <h2>Агенты и Telegram</h2>
-            <p>Reviewer {{ state.independentReviewerEnabled ? 'включён' : 'выключен' }} · Память {{ state.memoryEnabled ? 'включена' : 'выключена' }} · Project Manager {{ state.projectManagerEnabled ? 'включён' : 'выключен' }} · Telegram {{ state.telegramEnabled ? 'включён' : 'выключен' }}</p>
-          </div>
-          @if (!agents) {
-            <button pButton type="button" label="Настроить агентов" severity="secondary" (click)="editAgents()" [disabled]="busy()"></button>
-          }
-        </div>
-        @if (state.status === 'error') {
-          <p role="alert">Воркер не смог применить настройки. Проверьте токен и доступ к Telegram. Повторная попытка произойдёт автоматически.</p>
-        } @else if (state.status === 'pending') {
-          <p role="status">Ожидаем применения настроек воркером…</p>
-        }
-        @if (agents; as a) {
-          <form class="settings-form" (ngSubmit)="saveAgents()" ngNativeValidate>
-            <div class="settings-fields">
-              <label><input type="checkbox" name="memory" [(ngModel)]="a.memoryEnabled" /> Сохранять память проектов</label>
-              <label><input type="checkbox" name="manager" [(ngModel)]="a.projectManagerEnabled" /> Включить Project Manager</label>
-            </div>
-            <div class="field">
-              <label><input type="checkbox" name="reviewer" [(ngModel)]="a.independentReviewerEnabled" /> Независимое ревью перед публикацией</label>
-              <small>Отдельный сеанс Codex проверит коммит в режиме чтения. Блокирующие замечания или сбой проверки остановят отправку в GitLab. Результат появится в истории задачи.</small>
-            </div>
-            <label><input type="checkbox" name="telegram" [(ngModel)]="a.telegramEnabled" /> Подключить Telegram</label>
-            @if (a.telegramEnabled) {
-              <small>Используйте отдельного бота. При запуске он отключит прежний webhook. Доступ получат только указанные администраторы в личных чатах.</small>
-              <div class="settings-fields">
-                <label class="field">Токен бота
-                  <input pInputText type="password" name="botToken" autocomplete="new-password" [(ngModel)]="botToken" [required]="!state.botCredentialConfigured"
-                    [placeholder]="state.botCredentialConfigured ? 'Оставьте пустым, чтобы сохранить токен' : 'Токен от BotFather'" />
-                </label>
-                <label class="field">ID администраторов через запятую
-                  <input pInputText name="admins" [(ngModel)]="a.adminIds" required placeholder="123456789" />
-                </label>
-                <label><input type="checkbox" name="tasks" [(ngModel)]="a.taskCreationEnabled" /> Разрешить создание задач</label>
-                <label class="field">Проект для самоулучшения
-                  <select name="self" [(ngModel)]="a.selfImprovementRepository">
-                    <option value="">Отключено</option>
-                    @for (project of settings.projects; track project.id) {
-                      <option [value]="project.id">{{ project.desired.name }}{{ project.enabled && project.active ? '' : ' (ожидает активации)' }}</option>
-                    }
-                  </select>
-                </label>
-              </div>
-              <label><input type="checkbox" name="cto" [(ngModel)]="a.ctoEnabled" /> Ежедневный отчёт CTO</label>
-              @if (a.ctoEnabled) {
-                <div class="settings-fields">
-                  <label class="field">ID администратора-получателя<input pInputText name="recipient" [(ngModel)]="a.ctoAdminId" required /></label>
-                  <label class="field">Время отправки<input pInputText type="time" name="time" [(ngModel)]="a.ctoTime" required /></label>
-                  <label class="field">Часовой пояс<input pInputText name="zone" [(ngModel)]="a.ctoTimeZone" required placeholder="Europe/Moscow" /></label>
-                  <label><input type="checkbox" name="codex" [(ngModel)]="a.ctoUseCodex" /> Использовать Codex для отчёта</label>
-                </div>
-              }
-            }
-            <div class="settings-section-header">
-              <button pButton type="submit" label="Сохранить настройки агентов" [disabled]="busy()"></button>
-              <button pButton type="button" label="Отмена" severity="secondary" (click)="cancelAgents()" [disabled]="busy()"></button>
-            </div>
-          </form>
+          <p>GitLab подключён. Добавьте проект и включите его, чтобы начать работу.</p>
         }
       </section>
     }
 
     <div class="settings-columns" [class.settings-columns--setup]="!settings.connections.length">
-      <section class="surface settings-panel" aria-labelledby="settings-gitlab-heading">
-        <header class="settings-section-header">
-          <h2 id="settings-gitlab-heading">GitLab</h2>
-        </header>
-
-        @for (item of settings.connections; track item.id) {
-          <article class="settings-card" data-testid="connection-card">
-            <div class="settings-card-header">
-              <div>
-                <h3>{{ item.name }}</h3>
-                <p class="muted">{{ item.origin }}</p>
-              </div>
-              <p-tag [value]="item.credentialConfigured ? 'Токен сохранён' : 'Нужен токен'"
-                [severity]="item.credentialConfigured ? 'success' : 'warn'" />
-            </div>
-            @if (rotating() === item.id) {
-              <form class="settings-form" ngNativeValidate (ngSubmit)="rotate()">
-                <label class="field">
-                  <span>Новый токен доступа</span>
-                  <input pInputText id="settings-rotation-token" type="password" name="rotationToken"
-                    [(ngModel)]="rotationToken" required autocomplete="off" />
-                </label>
-                <div class="action-bar">
-                  <button pButton type="submit" label="Проверить и заменить" [disabled]="busy()"></button>
-                  <button pButton type="button" severity="secondary" label="Отмена"
-                    (click)="cancelRotation(rotationButton)" [disabled]="busy()"></button>
-                </div>
-              </form>
-            }
-            <button #rotationButton pButton type="button" severity="secondary" label="Заменить токен"
-              (click)="beginRotation(item.id)" [disabled]="busy()" [hidden]="rotating() === item.id"></button>
-          </article>
-        }
-
-        @if (settings.allowedOrigins.length) {
-          <details class="settings-disclosure" [open]="!settings.connections.length">
-            <summary>Подключить GitLab</summary>
-            <form class="settings-form" ngNativeValidate (ngSubmit)="connect()" data-testid="connection-form">
-              <label class="field">
-                <span>Название подключения</span>
-                <input pInputText name="connectionName" [(ngModel)]="connection.name" required maxlength="120"
-                  placeholder="Например, GitLab команды" />
-              </label>
-              <label class="field">
-                <span>Сервер GitLab</span>
-                <select name="connectionOrigin" [(ngModel)]="connection.origin" required>
-                  @for (origin of settings.allowedOrigins; track origin) {
-                    <option [value]="origin">{{ origin }}</option>
-                  }
-                </select>
-              </label>
-              <label class="field">
-                <span>Токен доступа</span>
-                <input pInputText type="password" name="connectionToken" [(ngModel)]="connection.token"
-                  required autocomplete="off" aria-describedby="settings-token-note" />
-              </label>
-              <small id="settings-token-note">Токен сохранится после проверки доступа к GitLab.</small>
-              <div class="action-bar">
-                <button pButton type="submit" label="Проверить и подключить" [disabled]="busy()"
-                  data-testid="connect-gitlab"></button>
-              </div>
-            </form>
-          </details>
-        } @else {
-          <p class="muted">Чтобы добавить подключение, укажите разрешённый адрес GitLab в конфигурации развёртывания.</p>
-        }
-      </section>
-
       <section class="surface settings-panel" aria-labelledby="settings-projects-heading" [hidden]="!settings.connections.length">
         <header class="settings-section-header">
-          <div>
-            <h2 id="settings-projects-heading">Проекты</h2>
-            @if (settings.projects.length) {
-              <p class="muted">Исполнитель применяет изменения между запусками задач.</p>
-            }
-          </div>
+          <h2 id="settings-projects-heading">Проекты <span class="muted">{{ settings.projects.length }}</span></h2>
           <button #addProjectButton pButton type="button" label="Добавить проект" icon="pi pi-plus"
             (click)="startProject(undefined, addProjectButton)" [disabled]="!settings.connections.length || busy() || editing()"
             id="settings-add-project" data-testid="add-project"></button>
         </header>
+        @if (settings.projects.length > 1) {
+          <div class="project-search">
+            <input #search pInputText type="search" data-testid="settings-project-search" aria-label="Поиск проектов"
+              placeholder="Название, ветка или ID GitLab" [ngModel]="projectSearch()"
+              (ngModelChange)="projectSearch.set($event)" [disabled]="editing()" />
+            <small role="status">Найдено {{ visibleProjects().length }} из {{ settings.projects.length }}</small>
+            @if (!visibleProjects().length) {
+              <button pButton type="button" severity="secondary" label="Сбросить поиск" [disabled]="editing()"
+                (click)="projectSearch.set(''); search.focus()"></button>
+            }
+          </div>
+        }
+        <button type="button" class="jump" (click)="common.focus()">К настройкам GitLab{{ settings.agents ? " и агентов" : "" }} <i class="pi pi-arrow-down" aria-hidden="true"></i></button>
 
         @if (editing()) {
-          <section class="settings-card project-editor" data-testid="project-editor" aria-labelledby="settings-editor-heading">
-            <h3 id="settings-editor-heading" tabindex="-1">{{ projectId ? 'Настройки проекта' : 'Новый проект' }}</h3>
+          <section class="project-editor" data-testid="project-editor" aria-labelledby="settings-editor-heading">
+            <h3 id="settings-editor-heading" tabindex="-1">{{ projectId ? 'Настройки проекта · ' + (project.name || project.gitlabProjectId) : 'Новый проект' }}</h3>
             <form class="settings-form" ngNativeValidate (ngSubmit)="saveProject()">
               <div class="settings-fields">
                 <label class="field">
@@ -232,8 +106,8 @@
                 </label>
               </div>
               <fieldset>
-                <legend>Команды проверок</legend>
-                <p class="muted">Укажите команды, которые исполнитель должен запустить в этом репозитории при обработке задачи.</p>
+                <legend>Обязательные проверки</legend>
+                <p class="muted">Команды запускаются в каталоге проекта.</p>
                 <div class="settings-fields">
                   <label class="field">
                     <span>Тесты</span>
@@ -245,10 +119,14 @@
                   </label>
                 </div>
               </fieldset>
+              <div class="field">
+                <label><input type="checkbox" name="teamModeEnabled" [(ngModel)]="project.teamModeEnabled" /> Командный режим</label>
+                <small>До двух агентов работают параллельно. Независимое ревью обязательно. Расход токенов может вырасти.</small>
+              </div>
               <details #checkFields class="settings-disclosure" data-testid="project-optional-checks">
                 <summary>Дополнительные проверки</summary>
                 <div class="settings-disclosure__body">
-                  <p class="muted">Заполните команды для проверок, которые нужны этому проекту.</p>
+                  <p class="muted">Оставьте поле пустым, чтобы пропустить проверку.</p>
                   <div class="settings-fields">
                     <label class="field"><span>Сборка</span><input pInputText name="buildCommand" maxlength="4000" [(ngModel)]="project.buildCommand" /></label>
                     <label class="field"><span>Проверка типов</span><input pInputText name="typeCheckCommand" maxlength="4000" [(ngModel)]="project.typeCheckCommand" /></label>
@@ -257,8 +135,8 @@
                     <label class="field"><span>Проверка визуальных изменений</span><input pInputText name="visualRegressionCommand" maxlength="4000" [(ngModel)]="project.visualRegressionCommand" /></label>
                   </div>
                   <fieldset class="settings-disclosure__body">
-                    <legend>Visual QA</legend>
-                    <p class="muted">Укажите каталог с index.html после сборки. Chromium откроет страницу на компьютере и телефоне, а Codex проверит оба снимка. Внешние запросы заблокированы.</p>
+                    <legend>Проверка интерфейса</legend>
+                    <p class="muted">Укажите каталог с index.html. Codex проверит снимки страницы на широком и узком экранах в Chromium. Внешние запросы заблокированы.</p>
                     <div class="settings-fields">
                       <label class="field"><span>Каталог сборки</span>
                         <input pInputText name="visualQaDir" maxlength="256" placeholder="dist/browser" [(ngModel)]="project.visualQaDir" />
@@ -270,8 +148,6 @@
                         </label>
                       }
                     </div>
-                    <label><input type="checkbox" name="teamModeEnabled" [(ngModel)]="project.teamModeEnabled" /> Командный режим с обязательным независимым ревью</label>
-                    <small>До двух агентов одновременно в отдельных копиях проекта. Потребуется больше вызовов Codex.</small>
                     @if (project.visualQaDir?.trim()) {
                       <label><input type="checkbox" name="qaScenariosEnabled" [(ngModel)]="project.qaScenariosEnabled" /> Проверять пользовательские сценарии</label>
                       <small>QA-агент составит до трёх тестов, заполнит формы и проверит результат. После исчерпания попыток исправления воспроизводимые дефекты попадут в трекер на рассмотрение.</small>
@@ -333,30 +209,40 @@
           </section>
         }
 
-        @if (!settings.projects.length && !editing()) {
-          <p class="muted">{{ settings.connections.length ? 'Проекты пока не добавлены.' : 'Добавление станет доступно после подключения GitLab.' }}</p>
-        }
-        @for (item of settings.projects; track item.id) {
-          <article class="settings-card" data-testid="project-card">
-            <div class="settings-card-header">
-              <h3>{{ item.desired.name }}</h3>
+        @for (item of visibleProjects(); track item.id) {
+          <article class="project" data-testid="project-card" [attr.aria-label]="item.desired.name">
+            <header class="settings-card-header">
+              <h3>{{ item.desired.name }} <small>GitLab #{{ item.desired.gitlabProjectId }}</small></h3>
               <p-tag [value]="statusLabel(item.status)" [severity]="statusSeverity(item.status)" />
-            </div>
+            </header>
             <dl class="settings-facts">
-              <div><dt>Сохранено</dt><dd>v{{ item.revision }}</dd></div>
-              <div><dt>Применено</dt><dd>{{ item.active ? 'v' + item.active.revision : 'Ожидает настройки' }}</dd></div>
-              <div><dt>GitLab ID</dt><dd>{{ item.desired.gitlabProjectId }}</dd></div>
-              <div class="settings-facts__branch">
-                <dt>Сохранённая ветка</dt>
-                <dd data-testid="settings-saved-branch" [attr.title]="item.desired.baseBranch">{{ item.desired.baseBranch }}</dd>
+              <div>
+                <dt>Ветка проекта · v{{ item.revision }}</dt>
+                <dd data-testid="settings-saved-branch">{{ item.desired.baseBranch }}</dd>
               </div>
-              <div class="settings-facts__branch">
-                <dt>Ветка для новых задач</dt>
-                <dd data-testid="settings-active-branch" [attr.title]="item.active ? item.active.definition.baseBranch : null">
-                  {{ item.enabled && item.active ? item.active.definition.baseBranch : 'Недоступна' }}
+              <div>
+                <dt>Для новых задач{{ item.enabled && item.active ? ' · v' + item.active.revision : '' }}</dt>
+                <dd data-testid="settings-active-branch">
+                  {{ item.enabled && item.active ? item.active.definition.baseBranch : 'Недоступно' }}
                 </dd>
               </div>
+              <div>
+                <dt>Командный режим</dt>
+                <dd>{{ item.desired.teamModeEnabled ? 'Включён' : 'Выключен' }}</dd>
+              </div>
             </dl>
+            <div class="project-links">
+              @if (!editing() && !busy()) {
+                <a routerLink="/agents" [queryParams]="{ project: item.id }" data-testid="settings-agents">
+                  <i class="pi pi-users" aria-hidden="true"></i> Команда проекта
+                </a>
+              }
+              @if (item.active) {
+                <a routerLink="/" [queryParams]="{ repository: item.id }" data-testid="settings-open-queue">
+                  <i class="pi pi-list" aria-hidden="true"></i> Очередь проекта
+                </a>
+              }
+            </div>
             @if (item.enabled && item.active && item.active.revision !== item.revision) {
               <p class="muted">До применения сохранённых настроек новые запуски используют версию v{{ item.active.revision }}.</p>
             }
@@ -367,10 +253,6 @@
               @if (item.enabled && item.active && canCreateTask()) {
                 <a pButton routerLink="/new" [queryParams]="{ project: item.id }" label="Создать задачу"
                   icon="pi pi-plus" data-testid="create-for-project"></a>
-              }
-              @if (!editing() && !busy()) {
-                <a class="settings-project-queue" routerLink="/agents" [queryParams]="{ project: item.id }"
-                  data-testid="settings-agents">Конструктор агентов</a>
               }
               <button #editProjectButton pButton type="button" label="Изменить" severity="secondary"
                 (click)="startProject(item, editProjectButton)" [disabled]="busy() || editing()"></button>
@@ -383,10 +265,6 @@
                   [disabled]="busy() || editing()"></button>
               }
             </div>
-            @if (item.active) {
-              <a class="settings-project-queue" routerLink="/" [queryParams]="{ repository: item.id }"
-                data-testid="settings-open-queue">Очередь проекта</a>
-            }
             @for (worker of settings.workers; track worker.workerId + worker.projectId) {
               @if (worker.projectId === item.id) {
                 <div class="worker-row">
@@ -398,7 +276,144 @@
           </article>
         }
       </section>
+
+      <aside class="common-settings" aria-label="Настройки для всех проектов">
+        <section class="surface settings-panel" aria-labelledby="settings-gitlab-heading">
+          <header class="settings-section-header">
+            <h2 #common id="settings-gitlab-heading" tabindex="-1">Подключения GitLab</h2>
+          </header>
+
+          @for (item of settings.connections; track item.id) {
+            <article class="connection" data-testid="connection-card">
+              <div class="settings-card-header">
+                <div>
+                  <h3>{{ item.name }}</h3>
+                  <p class="muted">{{ item.origin }}</p>
+                </div>
+                <p-tag [value]="item.credentialConfigured ? 'Токен сохранён' : 'Нужен токен'"
+                  [severity]="item.credentialConfigured ? 'success' : 'warn'" />
+              </div>
+              @if (rotating() === item.id) {
+                <form class="settings-form" ngNativeValidate (ngSubmit)="rotate()">
+                  <label class="field">
+                    <span>Новый токен доступа</span>
+                    <input pInputText id="settings-rotation-token" type="password" name="rotationToken"
+                      [(ngModel)]="rotationToken" required autocomplete="off" />
+                  </label>
+                  <div class="action-bar">
+                    <button pButton type="submit" label="Проверить и заменить" [disabled]="busy()"></button>
+                    <button pButton type="button" severity="secondary" label="Отмена"
+                      (click)="cancelRotation(rotationButton)" [disabled]="busy()"></button>
+                  </div>
+                </form>
+              }
+              <button #rotationButton pButton type="button" severity="secondary" label="Заменить токен" size="small"
+                (click)="beginRotation(item.id)" [disabled]="busy() || !!rotating()" [hidden]="rotating() === item.id"></button>
+            </article>
+          }
+
+          @if (settings.allowedOrigins.length) {
+            <details class="settings-disclosure" [open]="!settings.connections.length">
+              <summary>Подключить GitLab</summary>
+              <form class="settings-form" ngNativeValidate (ngSubmit)="connect()" data-testid="connection-form">
+                <label class="field">
+                  <span>Название подключения</span>
+                  <input pInputText name="connectionName" [(ngModel)]="connection.name" required maxlength="120"
+                    placeholder="Например, GitLab команды" />
+                </label>
+                <label class="field">
+                  <span>Сервер GitLab</span>
+                  <select name="connectionOrigin" [(ngModel)]="connection.origin" required>
+                    @for (origin of settings.allowedOrigins; track origin) {
+                      <option [value]="origin">{{ origin }}</option>
+                    }
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Токен доступа</span>
+                  <input pInputText type="password" name="connectionToken" [(ngModel)]="connection.token"
+                    required autocomplete="off" aria-describedby="settings-token-note" />
+                </label>
+                <small id="settings-token-note">Токен сохранится после проверки доступа к GitLab.</small>
+                <div class="action-bar">
+                  <button pButton type="submit" label="Проверить и подключить" [disabled]="busy()"
+                    data-testid="connect-gitlab"></button>
+                </div>
+              </form>
+            </details>
+          } @else {
+            <p class="muted">Чтобы добавить подключение, укажите разрешённый адрес GitLab в конфигурации развёртывания.</p>
+          }
+        </section>
+
+        @if (settings.agents; as state) {
+          <section class="surface settings-panel" aria-labelledby="settings-global-heading">
+            <h2 id="settings-global-heading" tabindex="-1">Общие настройки</h2>
+            @if (!agents) {
+              <dl class="services">
+                <div><dt>Независимое ревью</dt><dd>{{ state.independentReviewerEnabled ? 'Включено' : 'Выключено' }}</dd></div>
+                <div><dt>Память проектов</dt><dd>{{ state.memoryEnabled ? 'Включена' : 'Выключена' }}</dd></div>
+                <div><dt>Менеджер проектов</dt><dd>{{ state.projectManagerEnabled ? 'Включён' : 'Выключен' }}</dd></div>
+                <div><dt>Telegram</dt><dd>{{ state.telegramEnabled ? 'Включён' : 'Выключен' }}</dd></div>
+              </dl>
+              <button id="settings-edit-agents" pButton type="button" label="Настроить агентов" severity="secondary"
+                (click)="editAgents()" [disabled]="busy()"></button>
+            }
+            @if (state.status === 'error') {
+              <p role="alert">Настройки не применились. Проверьте токен и доступ к Telegram. Исполнитель повторит попытку.</p>
+            } @else if (state.status === 'pending') {
+              <p role="status">Исполнитель готовится применить настройки…</p>
+            }
+            @if (agents; as a) {
+              <form class="settings-form" (ngSubmit)="saveAgents()" ngNativeValidate>
+                <div class="settings-fields">
+                  <label><input type="checkbox" name="memory" [(ngModel)]="a.memoryEnabled" /> Сохранять память проектов</label>
+                  <label><input type="checkbox" name="manager" [(ngModel)]="a.projectManagerEnabled" /> Включить менеджера проектов</label>
+                </div>
+                <div class="field">
+                  <label><input type="checkbox" name="reviewer" [(ngModel)]="a.independentReviewerEnabled" /> Независимое ревью перед публикацией</label>
+                  <small>Codex проверит коммит без прав на запись. Если проверка не пройдёт, коммит останется локально. Результат появится в истории задачи.</small>
+                </div>
+                <label><input type="checkbox" name="telegram" [(ngModel)]="a.telegramEnabled" /> Подключить Telegram</label>
+                @if (a.telegramEnabled) {
+                  <small>Используйте отдельного бота. При запуске он отключит прежний webhook. Доступ получат только указанные администраторы в личных чатах.</small>
+                  <div class="settings-fields">
+                    <label class="field">Токен бота
+                      <input pInputText type="password" name="botToken" autocomplete="new-password" [(ngModel)]="botToken" [required]="!state.botCredentialConfigured"
+                        [placeholder]="state.botCredentialConfigured ? 'Оставьте пустым, чтобы сохранить токен' : 'Токен от BotFather'" />
+                    </label>
+                    <label class="field">ID администраторов через запятую
+                      <input pInputText name="admins" [(ngModel)]="a.adminIds" required placeholder="123456789" />
+                    </label>
+                    <label><input type="checkbox" name="tasks" [(ngModel)]="a.taskCreationEnabled" /> Разрешить создание задач</label>
+                    <label class="field">Проект для самоулучшения
+                      <select name="self" [(ngModel)]="a.selfImprovementRepository">
+                        <option value="">Отключено</option>
+                        @for (project of settings.projects; track project.id) {
+                          <option [value]="project.id">{{ project.desired.name }}{{ project.enabled && project.active ? '' : ' (ожидает активации)' }}</option>
+                        }
+                      </select>
+                    </label>
+                  </div>
+                  <label><input type="checkbox" name="cto" [(ngModel)]="a.ctoEnabled" /> Ежедневный отчёт CTO</label>
+                  @if (a.ctoEnabled) {
+                    <div class="settings-fields">
+                      <label class="field">ID администратора-получателя<input pInputText name="recipient" [(ngModel)]="a.ctoAdminId" required /></label>
+                      <label class="field">Время отправки<input pInputText type="time" name="time" [(ngModel)]="a.ctoTime" required /></label>
+                      <label class="field">Часовой пояс<input pInputText name="zone" [(ngModel)]="a.ctoTimeZone" required placeholder="Europe/Moscow" /></label>
+                      <label><input type="checkbox" name="codex" [(ngModel)]="a.ctoUseCodex" /> Использовать Codex для отчёта</label>
+                    </div>
+                  }
+                }
+                <div class="action-bar">
+                  <button pButton type="submit" label="Сохранить настройки агентов" [disabled]="busy()"></button>
+                  <button pButton type="button" label="Отмена" severity="secondary" (click)="cancelAgents(true)" [disabled]="busy()"></button>
+                </div>
+              </form>
+            }
+          </section>
+        }
+      </aside>
     </div>
-    <p class="settings-next"><a routerLink="/new">Перейти к созданию задачи</a></p>
   }
 </section>

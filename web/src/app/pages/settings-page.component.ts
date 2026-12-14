@@ -24,60 +24,7 @@ type ProjectForm = Omit<ProjectDefinitionDto, 'minCoveragePercent' | 'maxReviewF
   selector: 'app-settings-page',
   imports: [DatePipe, FormsModule, RouterLink, ButtonModule, InputTextModule, MessageModule, TagModule],
   templateUrl: './settings-page.component.html',
-  styles: [`
-    .settings-page .page__header button { justify-self: start; }
-    .settings-columns, .settings-fields { display: grid; gap: 1rem; min-width: 0; }
-    .settings-columns { grid-template-columns: minmax(15rem, 1fr) minmax(0, 2.1fr); align-items: start; }
-    .settings-columns--setup { grid-template-columns: minmax(0, 38rem); }
-    .settings-fields, .settings-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .settings-fields { align-items: start; }
-    .settings-panel, .settings-card, .settings-form { display: grid; gap: 1rem; min-width: 0; }
-    .settings-panel { padding: clamp(1rem, 2vw, 1.5rem); }
-    .settings-panel h2 { margin: 0; font-size: 1.125rem; }
-    .settings-panel p, .settings-next { margin: 0; overflow-wrap: anywhere; }
-    .setup-overview { gap: .375rem; max-width: 38rem; }
-    .settings-section-header, .settings-card-header {
-      display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .75rem;
-    }
-    .settings-project-queue { color: var(--console-link); justify-self: start; }
-    .settings-section-header p { margin-block-start: .25rem; }
-    .settings-card {
-      padding: 1rem; border: 1px solid var(--console-border); border-radius: .75rem; overflow-wrap: anywhere;
-    }
-    .settings-card .p-button, .repository-field .p-button { justify-self: start; }
-    .settings-panel[hidden], .settings-card [hidden] { display: none; }
-    .settings-facts { display: grid; gap: .75rem; margin: 0; }
-    .settings-facts dt, .worker-row, .settings-form small { color: var(--console-muted); }
-    .settings-facts dd { margin: .15rem 0 0; font-weight: 600; }
-    .settings-facts__branch { grid-column: 1 / -1; min-width: 0; }
-    .settings-facts__branch dd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .worker-row { border-block-start: 1px solid var(--console-border); padding-block-start: .75rem; }
-    .settings-form fieldset { border: 0; min-width: 0; padding: 0; margin: 0; }
-    .settings-form legend { padding: 0; font-weight: 650; }
-    .settings-form fieldset p { margin: .375rem 0 .75rem; }
-    .settings-form .field { min-width: 0; }
-    .settings-form select {
-      width: 100%; min-block-size: 2.75rem; padding: .5rem .625rem;
-      border: 1px solid var(--p-inputtext-border-color); border-radius: var(--p-border-radius-md);
-      background: var(--console-panel); color: var(--console-text);
-    }
-    .settings-form select:disabled { opacity: .65; }
-    .settings-disclosure summary { padding: .375rem 0; cursor: pointer; font-weight: 650; }
-    .settings-disclosure[open] > summary { margin-block-end: .75rem; }
-    .settings-disclosure__body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
-    .settings-disclosure__body > legend { margin-block-end: .5rem; }
-    .project-editor .settings-disclosure { border-block-start: 1px solid var(--console-border); padding-block-start: .5rem; }
-    .project-editor { border-color: var(--console-focus); }
-    .settings-next a { color: var(--console-link); }
-    @media (max-width: 1120px) {
-      .settings-columns { grid-template-columns: minmax(0, 1fr); }
-    }
-    @media (max-width: 580px) {
-      .settings-page .page__header, .settings-fields { grid-template-columns: minmax(0, 1fr); }
-      .settings-form .action-bar { display: grid; grid-template-columns: minmax(0, 1fr); }
-      .settings-form .action-bar .p-button { width: 100%; }
-    }
-  `],
+  styleUrl: './settings-page.component.scss',
 })
 export class SettingsPageComponent implements OnInit {
   private readonly session = inject(SessionService);
@@ -97,21 +44,32 @@ export class SettingsPageComponent implements OnInit {
     const { status, botCredentialConfigured, ...options } = view.agents;
     this.agents = options;
     this.agentRevision = view.revision;
+    this.focusAfterRender('#settings-global-heading');
   }
 
-  cancelAgents(): void {
+  cancelAgents(restoreFocus = false): void {
     this.botToken = '';
     this.agents = undefined;
+    if (restoreFocus) this.focusAfterRender('#settings-edit-agents');
   }
 
   saveAgents(): void {
     if (!this.agents || this.busy()) return;
     const request = this.api.saveAgents(this.agents, this.botToken.trim(), this.agentRevision);
     this.botToken = '';
-    this.mutate(request, 'Настройки агентов сохранены. Воркер применит их автоматически.', () => this.cancelAgents());
+    this.mutate(request, 'Общие настройки сохранены. Исполнитель применит их автоматически.', () => this.cancelAgents(true));
   }
 
   readonly view = signal<SettingsViewDto | undefined>(undefined);
+  readonly projectSearch = signal('');
+  readonly visibleProjects = computed(() => {
+    const projects = this.view()?.projects ?? [];
+    const query = this.projectSearch().trim().toLowerCase();
+    if (!query) return projects;
+    return projects.filter(({ desired, active }) =>
+      [desired.name, desired.gitlabProjectId, desired.baseBranch, active?.definition.baseBranch]
+        .some(value => value?.toLowerCase().includes(query)));
+  });
   readonly error = signal('');
   readonly notice = signal('');
   readonly busy = signal(false);
@@ -210,7 +168,7 @@ export class SettingsPageComponent implements OnInit {
   closeProject(): void {
     this.editing.set(false);
     this.resetRepositories();
-    if (this.projectTrigger) this.focusAfterRender(this.projectTrigger);
+    if (this.projectTrigger) this.focusAfterRender(this.projectTrigger, '#settings-add-project');
     this.projectTrigger = undefined;
   }
 
@@ -251,7 +209,12 @@ export class SettingsPageComponent implements OnInit {
     this.mutate(
       this.api.save(this.projectId, this.projectDefinition(), this.editRevision),
       'Настройки сохранены. У включённого проекта новая версия применяется между запусками.',
-      () => this.closeProject(),
+      () => {
+        if (!this.projectId || !this.visibleProjects().some(item => item.id === this.projectId)) {
+          this.projectSearch.set('');
+        }
+        this.closeProject();
+      },
     );
   }
 
@@ -311,6 +274,7 @@ export class SettingsPageComponent implements OnInit {
 
   private applyView(view: SettingsViewDto): void {
     this.view.set(view);
+    if (view.projects.length < 2) this.projectSearch.set('');
     const session = this.session.session();
     if (session && view.agents && view.agents.status !== 'pending' &&
         canUseCapability(session, 'canRunProjectManager') !== view.agents.projectManagerEnabled) {
@@ -355,6 +319,7 @@ export class SettingsPageComponent implements OnInit {
     if (this.accessDenied(error)) {
       this.cancelAgents();
       this.view.set(undefined);
+      this.projectSearch.set('');
       this.editing.set(false);
       this.resetRepositories();
       this.cancelRotation();
@@ -366,12 +331,13 @@ export class SettingsPageComponent implements OnInit {
     if (focus) this.focusAfterRender('[data-testid="settings-error"]');
   }
 
-  private focusAfterRender(target: string | HTMLElement): void {
+  private focusAfterRender(target: string | HTMLElement, fallback?: string): void {
     afterNextRender(() => {
       const element = typeof target === 'string'
         ? this.host.nativeElement.querySelector<HTMLElement>(target)
         : target;
-      element?.focus();
+      if (element?.isConnected) element.focus();
+      else if (fallback) this.host.nativeElement.querySelector<HTMLElement>(fallback)?.focus();
     }, { injector: this.injector });
   }
 }

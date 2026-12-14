@@ -1,0 +1,107 @@
+.operations-status, .operations-metric { min-width: 0; }
+.operations-status { flex-wrap: wrap; gap: 4px 14px; padding-top: 4px; font-size: 13px; }
+.operations-section header p { margin: 4px 0 0; color: var(--console-muted); font-size: 13px; }
+.operations-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+}
+.operations-project { flex: 1 1 200px; min-width: 0; max-width: 340px; }
+.operations-project select {
+  width: 100%;
+  min-height: 40px;
+  padding-inline: 10px;
+  border: 1px solid var(--console-border);
+  border-radius: 8px;
+  background: var(--console-panel);
+  color: var(--console-text);
+}
+.operations-overview { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.operations-metric .metric__label {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 3px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.operations-metric .metric__label i { color: var(--console-focus); }
+.operations-metric .metric__value { font-size: 1.5rem; font-variant-numeric: tabular-nums; align-self: end; }
+.operations-metric {
+  background: var(--console-panel);
+  text-align: left;
+  text-decoration: none;
+  color: var(--console-text);
+  cursor: pointer;
+}
+.operations-metric:hover { border-color: var(--console-focus); }
+.operations-metric .attention { color: #814408; }
+.operations-metric .failure { color: #b42318; }
+.operations-section {
+  overflow: visible;
+  scroll-margin-block-start: 6rem;
+}
+.operations-table { container-type: inline-size; min-width: 0; max-width: 100%; }
+.operations-table p-table { display: block; }
+.operations-table th, .operations-table td { padding: .65rem; overflow-wrap: anywhere; }
+.operations-table .heartbeat { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.operations-table a { color: var(--console-link); }
+
+/* Reflow the same data in labelled rows. Keep column headers available to assistive technology. */
+@container (max-width: 49rem) {
+  .table-heading { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .table-entry { display: grid; padding: 8px 0; }
+  .table-entry + .table-entry { border-top: 1px solid var(--console-border); }
+  .operations-table .table-entry td {
+    display: grid;
+    grid-template-columns: minmax(0, 40%) minmax(0, 1fr);
+    justify-items: start;
+    align-items: baseline;
+    gap: 8px;
+    border: 0;
+    padding: 4px 0;
+  }
+  .table-entry td::before {
+    content: attr(data-label);
+    color: var(--console-muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+}
+.operation-tasks { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.operation-tasks__empty { padding: 8px 0; }
+.operation-task {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--console-border);
+  border-radius: 8px;
+  background: var(--console-panel-muted);
+}
+.operation-task .row-actions { max-width: 26rem; }
+.operation-task__main { min-width: 0; overflow-wrap: anywhere; }
+.operation-task__main > a, .operations-queue-link { color: var(--console-link); font-weight: 650; }
+.operation-task__main > .tag-row { margin-bottom: 6px; }
+.operation-task__main p { margin: 4px 0 0; }
+.operation-repeat { font-weight: 600; color: var(--console-muted); }
+.operation-history summary { cursor: pointer; color: var(--console-link); font-weight: 650; }
+.operation-history .operation-tasks { margin-top: 10px; }
+
+@media (min-width: 820px) {
+  .operation-task { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+}
+.operations-diagnostics { display: grid; gap: 16px; overflow-wrap: anywhere; }
+.operations-diagnostics h2 { margin: 0; font-size: 1.2rem; }
+
+@media (max-width: 1199px) {
+  .operations-overview { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .operations-metric { min-height: 60px; padding: 8px 10px; }
+  .operations-metric .metric__value { font-size: 1.25rem; line-height: 1.1; }
+}
+@media (max-width: 520px) {
+  .operations-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .operations-project { max-width: none; flex-basis: 145px; }
+  .operation-task .row-actions button, .operation-task .row-actions a { min-height: 42px; }
+}
