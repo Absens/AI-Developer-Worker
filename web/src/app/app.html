@@ -8,11 +8,15 @@
 
   <header class="console-toolbar">
     <div class="console-brand">
-      <span class="console-brand__icon" aria-hidden="true"><i class="pi pi-code"></i></span>
+      <img src="console-mark.svg" width="36" height="36" alt="" />
       <span class="console-title">Консоль задач</span>
     </div>
+    @if (visibleNavItems().length) {
+      <app-quick-search [destinations]="visibleNavItems()" />
+    }
     <div class="console-toolbar__end">
       @if (sessionService.session(); as session) {
+        <span class="console-avatar" aria-hidden="true">{{ (session.user.displayName || session.user.id).slice(0, 1).toUpperCase() }}</span>
         <div class="console-identity">
           <span class="console-user">{{ session.user.displayName || session.user.id }}</span>
           <span class="console-role" [title]="authModeLabel()">{{ roleLabels[session.role] }}</span>
@@ -25,7 +29,7 @@
         }
         @if (visibleNavItems().length) {
           <button
-            class="console-menu"
+            #menuButton class="console-menu"
             type="button"
             [attr.aria-expanded]="menuOpen()"
             aria-controls="console-navigation"
@@ -43,19 +47,19 @@
     @if (visibleNavItems().length) {
       <div class="console-sidebar" [class.console-sidebar--open]="menuOpen()">
         <nav class="console-nav" id="console-navigation" aria-label="Разделы консоли">
-          @for (item of visibleNavItems(); track item.route) {
-            <a
-              class="console-nav__link"
-              [class.console-nav__link--active]="activeSection() === item.route"
-              [class.console-nav__link--create]="item.route === '/new'"
-              [attr.aria-current]="activeSection() === item.route ? 'location' : null"
-              [attr.data-testid]="item.testId"
-              [routerLink]="item.route"
-              (click)="closeMenu($event, main)"
-            >
-              <i [class]="item.icon" aria-hidden="true"></i>
-              <span>{{ item.label }}</span>
-            </a>
+          @for (section of groups(); track section.name) {
+            <div class="console-nav__group" role="group" [attr.aria-label]="section.name">
+              <span class="console-nav__title" aria-hidden="true">{{ section.name }}</span>
+              @for (item of section.items; track item.route) {
+                <a class="console-nav__link"
+                  [class.console-nav__link--active]="activeSection() === item.route"
+                  [attr.aria-current]="activeSection() === item.route ? 'location' : null"
+                  [attr.data-testid]="item.testId" [routerLink]="item.route" (click)="closeMenu($event, main)">
+                  <i [class]="item.icon" aria-hidden="true"></i>
+                  <span>{{ item.label }}</span>
+                </a>
+              }
+            </div>
           }
         </nav>
       </div>

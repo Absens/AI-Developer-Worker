@@ -1,0 +1,62 @@
+:host { min-width: 0; }
+button {
+  background: none;
+  border: none;
+  color: var(--console-muted);
+  cursor: pointer;
+  min-height: 40px;
+  min-width: 40px;
+  border-radius: 9px;
+}
+.trigger {
+  background: var(--console-panel-muted);
+  border: 1px solid var(--console-border);
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 13px;
+  padding: 6px 10px 6px 13px;
+}
+button:hover { color: var(--console-focus); background: var(--console-hover); }
+kbd {
+  margin-left: clamp(8px, 6vw, 88px);
+  border: 1px solid var(--console-border);
+  border-radius: 5px;
+  padding: 1px 5px;
+  background: white;
+  font: inherit; font-size: 12px;
+}
+dialog {
+  margin: min(12dvh, 105px) auto auto;
+  width: min(560px, 94vw);
+  max-width: none;
+  color: var(--console-text);
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  box-shadow: 0 20px 70px #11273030;
+  overflow-wrap: anywhere;
+}
+dialog::backdrop { background: #0c202a66; }
+.search-field, footer, [role=option] {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.search-field { padding: 10px 14px 10px 20px; border-bottom: 1px solid var(--console-border); }
+input { font-size: 16px; border: 0; min-width: 0; flex: 1; background: none; color: inherit; }
+input:focus { outline: none; }
+.search-field:focus-within { box-shadow: inset 0 -2px var(--console-focus); }
+.summary, small, footer { font-size: 12px; color: var(--console-muted); }
+.summary { padding: 16px 20px 6px; font-weight: 600; }
+[role=listbox] { max-height: 52dvh; overflow-y: auto; padding: 0 8px 8px; }
+[role=option] { cursor: pointer; border-radius: 8px; padding: 9px 12px; font-weight: 600; }
+[role=option] div { flex: 1; min-width: 0; }
+[role=option]:hover { background: var(--console-panel-muted); }
+[aria-selected=true] { background: var(--console-hover); color: var(--console-focus); }
+small { display: block; font-weight: 400; }
+footer { padding: 11px 20px; border-top: 1px solid var(--console-border); }
+@media (max-width: 840px) {
+  .trigger { justify-content: center; padding: 0; }
+  span, kbd, footer { display: none; }
+}
