@@ -1,3 +1,7 @@
+import { checkAcceptance, freezePlan, frozenPlan, includeAcceptancePlan, publishedDraft, requireDraft, submitAcceptance, syncApproval,
+  type CheckedValidation } from "./acceptanceWorkflow.js";
+import { currentSubmission, matchesSubmission, premergeReport, previewArtifact, sameMergeRequest, submissionIdentity } from "./premerge.js";
+import { removePreview } from "../integrations/acceptancePreview.js";
 import { executionPolicy, withAgentBudget, withAgentStage } from "./agentBudget.js";
 import { engineeringMemory, type EngineeringMemory } from "./engineeringMemory.js";
 import { runTeamImplementation } from "./teamOrchestrator.js";
@@ -599,7 +603,18 @@ export class InternalWorkerOrchestrator {
       return false;
     }
 
+    const acceptance = premergeReport(task);
     if (mergeRequest.state === "merged" || mergeRequest.mergedAt) {
+      const artifact = previewArtifact(task);
+      if (acceptance?.approved && matchesSubmission(task, mergeRequest)) {
+        await this.taskTracker.setStatus(task.id, "done", "В GitLab слита принятая до слияния версия.", {
+          expectedStatus: "review", expectedUpdatedAt: task.updatedAt,
+          expectedRevisionNumber: task.revisions.at(-1)!.revisionNumber, mergedRequest: mergeRequest,
+        });
+        if (artifact) await removePreview(artifact).catch(() => {});
+        await this.syncExternalMirror(task.id);
+        return true;
+      }
       await this.taskTracker.setStatus(
         task.id,
         "human_testing",
@@ -617,6 +632,7 @@ export class InternalWorkerOrchestrator {
           ...(mergeRequest.mergedAt ? { mergedAt: mergeRequest.mergedAt } : {}),
         },
       });
+      if (artifact) await removePreview(artifact).catch(() => {});
       await this.syncExternalMirror(task.id);
       return true;
     }
@@ -638,10 +654,27 @@ export class InternalWorkerOrchestrator {
           ...(mergeRequest.closedAt ? { closedAt: mergeRequest.closedAt } : {}),
         },
       });
+      const artifact = previewArtifact(task);
+      if (artifact) await removePreview(artifact).catch(() => {});
       await this.syncExternalMirror(task.id);
       return true;
     }
 
+    if (currentSubmission(task) && (!acceptance || !matchesSubmission(task, mergeRequest) || mergeRequest.state !== "opened")) {
+      if (mergeRequest.state === "opened" && mergeRequest.sourceSha && mergeRequest.draft === false &&
+          sameMergeRequest(task, mergeRequest) && mergeRequest.sourceBranch === latest.branch &&
+          mergeRequest.targetBranch === latest.mergeRequest.targetBranch) {
+        await requireDraft(context.gitlab, mergeRequest, mergeRequest.sourceSha);
+      }
+      await this.taskTracker.setStatus(task.id, "awaiting_human", "Изменилась версия MR. Сверьте ветки и повторите проверку.", {
+        expectedStatus: "review", expectedUpdatedAt: task.updatedAt,
+      });
+      await this.workflow.recordLifecycleEvent(task.id, {
+        kind: "premerge_stale", source: "gitlab_sync", message: "Версия MR не совпадает с проверенной. Приёмка остановлена.",
+        payload: acceptance ? submissionIdentity(acceptance, task.revisions.at(-1)!.revisionNumber) : {},
+      });
+      return true;
+    }
     return this.reconcileOpenedReviewTask(context, task, latest.branch, mergeRequest);
   }
 
@@ -662,6 +695,7 @@ export class InternalWorkerOrchestrator {
     });
 
     if (initialPendingDiscussions.length === 0) {
+      if (currentSubmission(task)) return syncApproval(this.taskTracker, context.gitlab, task, mergeRequest);
       this.logger.info("Internal review task has no pending unresolved reviewer comments.", {
         taskId: task.id,
         mergeRequestIid: mergeRequest.iid,
@@ -910,8 +944,8 @@ export class InternalWorkerOrchestrator {
     let activeThreadId: string | undefined;
     let implementationSummary: string | undefined;
     let analysisDecision = latestAnalysisDecision(task.decisions);
-    // A rework request follows a merged MR. Never resume its clarification thread or reuse
-    // the already merged (possibly squash-merged) branch as evidence of new work.
+    // Post-merge rework starts a fresh branch. A pre-merge correction keeps the draft
+    // and its existing implementation, but starts a fresh conversation and validation.
     const rework = [...task.events].reverse().find(e => e.kind === "rework_requested");
     const start = rework ? task.comments.findIndex(c => c.id === rework.payload?.commentId) : 0;
     const resumeContext = this.resolveResumeContext(start < 0 ? [] : task.comments.slice(start));
@@ -973,6 +1007,7 @@ export class InternalWorkerOrchestrator {
       }
     }
 
+    await freezePlan(this.taskTracker, task, context.codex, context.config, () => this.checkpoint(task.id));
     await this.taskTracker.setStatus(task.id, "implementing", "Internal task implementation started.");
     await this.workflow.recordTaskStep(task.id, { kind: "implement", status: "running" });
     task = await this.taskTracker.getTask(task.id);
@@ -980,14 +1015,31 @@ export class InternalWorkerOrchestrator {
     comments = commentsForPrompt(task.comments);
     const promptProfile = this.selectProfile(context.config, issue, analysisDecision);
     await this.assertExecutionLease(task.id);
-    const branchKey = rework ? task.id + "-rework-" + task.events.filter(e => e.kind === "rework_requested").length : task.id;
+    const plan = frozenPlan(task);
+    if (context.config.premergeAcceptanceEnabled && !plan) {
+      throw new PermanentTaskError("Нет плана приёмки текущей ревизии.");
+    }
+    const previousMerges = task.events.filter(e => e.kind === "rework_requested" && !e.payload?.premerge).length;
+    const branchKey = previousMerges ? task.id + "-rework-" + previousMerges : task.id;
     const branch = await context.git.checkoutTaskBranch(branchKey);
     const existingMr = await context.gitlab.findOpenMergeRequestByBranch(branch);
     const hasUncommittedChanges = await context.git.hasChanges();
     const hasCommittedDiff = await context.git.hasDiffFromBase();
 
+    const correction = rework?.payload?.premerge === true;
+    if (correction && (!plan || !existingMr || !sameMergeRequest(task, existingMr) || existingMr.iid !== rework.payload?.iid ||
+        existingMr.sourceSha !== rework.payload.commit || await context.git.getHeadSha() !== existingMr.sourceSha ||
+        existingMr.draft !== true ||
+        existingMr.targetBranch !== context.config.baseBranch || existingMr.sourceBranch !== branch)) {
+      throw new PermanentTaskError("Черновик MR изменился после запроса доработки. Сверьте состояние ветки.");
+    }
+    if (plan && existingMr) {
+      if (!existingMr.sourceSha || existingMr.targetBranch !== context.config.baseBranch ||
+          existingMr.sourceBranch !== branch) throw new PermanentTaskError("Не подтверждена исходная ветка MR.");
+      await requireDraft(context.gitlab, existingMr, existingMr.sourceSha);
+    }
     // An open MR is not validation evidence: reused branches must pass current checks.
-    if (!hasUncommittedChanges && !hasCommittedDiff) {
+    if (!hasUncommittedChanges && (!hasCommittedDiff || correction)) {
       const memoryContext = await this.buildMemoryContext(context, {
         taskId: task.id,
         issue,
@@ -996,7 +1048,7 @@ export class InternalWorkerOrchestrator {
         expectedFiles: analysisDecision?.expectedFiles ?? [],
         extraTags: analysisDecision?.expectedSubsystems ?? [],
       });
-      const implementationPrompt = buildImplementationPrompt(
+      const basePrompt = buildImplementationPrompt(
         issue,
         comments,
         promptProfile,
@@ -1004,6 +1056,7 @@ export class InternalWorkerOrchestrator {
         memoryContext,
         imageContext,
       );
+      const implementationPrompt = includeAcceptancePlan(basePrompt, plan);
       const policy = executionPolicy(context.config, analysisDecision);
       // A clarification must not bypass a configured team's file restrictions.
       const teamMode = context.config.teamModeEnabled && (!resumeContext || !!context.config.agentProfiles?.length);
@@ -1032,7 +1085,7 @@ export class InternalWorkerOrchestrator {
               context,
               issue,
               activeThreadId,
-              buildResumePrompt(issue, comments, resumeContext.command, imageContext),
+              includeAcceptancePlan(buildResumePrompt(issue, comments, resumeContext.command, imageContext), plan),
               implementationPrompt,
               observer,
               codexOptions,
@@ -1244,6 +1297,10 @@ export class InternalWorkerOrchestrator {
       await this.assertExecutionLease(task.id);
       const checkedOutBranch = await context.git.checkoutBranch(branch);
       const headBefore = await context.git.getHeadSha();
+      const plan = frozenPlan(task);
+      if (plan) {
+        await requireDraft(context.gitlab, mergeRequest, headBefore);
+      }
       const diffFromBase = await context.git.getDiffFromBase();
       const changedFiles = await context.git.getChangedFilesFromBase();
       const prompt = buildReviewFixPrompt(
@@ -1261,7 +1318,7 @@ export class InternalWorkerOrchestrator {
       );
 
       let execution = await this.runCodexStage(context, task.id, "review_fix", (observer) =>
-        context.codex.runInitial(prompt, observer, codexOptions),
+        context.codex.runInitial(includeAcceptancePlan(prompt, plan), observer, codexOptions),
       );
       let reviewThreadId = execution.threadId;
       let reviewFixSummary = execution.finalMessage?.trim();
@@ -1381,6 +1438,11 @@ export class InternalWorkerOrchestrator {
       }
 
       const published = await this.pushReviewed(context, task, issue, checkedOutBranch, validation, qaSession, memory);
+      if (published.validation.acceptance) {
+        const draft = await publishedDraft(context.gitlab, mergeRequest, published.commit, checkedOutBranch, context.config.baseBranch);
+        await this.assertExecutionLease(task.id);
+        await submitAcceptance(this.taskTracker, task, checkedOutBranch, context.config.baseBranch, draft, published);
+      }
       const headAfter = published.commit;
       validation = published.validation;
       reviewFixSummary = published.summary ?? reviewFixSummary;
@@ -1761,7 +1823,7 @@ export class InternalWorkerOrchestrator {
     context: InternalExecutionContext,
     task: TaskRecord,
     qaSession: QaSession,
-  ): Promise<ValidationResult> {
+  ): Promise<CheckedValidation> {
     const taskId = task.id;
     await this.recordWorkflowEvent(context, taskId, {
       type: "validation_started",
@@ -1786,7 +1848,16 @@ export class InternalWorkerOrchestrator {
       return validation;
     }
     await this.assertExecutionLease(taskId);
+    const preview = !!context.config.previewDir && !!frozenPlan(task);
+    const validationTree = preview ? await context.git.getValidationTree?.() : undefined;
+    if (preview && !validationTree) throw new PermanentTaskError("Невозможно зафиксировать дерево файлов для предпросмотра.");
+    let acceptance: CheckedValidation["acceptance"];
     const gates = await runQualityGates(context.config, {
+      validationTree,
+      onValidated: async (cwd, results) => {
+        await this.assertExecutionLease(taskId);
+        acceptance = await checkAcceptance(task, context.config, cwd, results);
+      },
       codex: context.codex, task, qaSession,
       cwd: context.config.repoPath,
       logger: this.logger,
@@ -1806,18 +1877,20 @@ export class InternalWorkerOrchestrator {
       status: qualityGatesPassed(gates) ? "passed" : "failed",
       summary: this.formatValidationSummary(validation),
     });
-    return validation;
+    return acceptance ? { ...validation, validationTree, acceptance } : validation;
   }
 
   private async pushReviewed(
     context: InternalExecutionContext, task: TaskRecord, issue: TrackerIssue, branch: string,
-    validation: ValidationResult, qaSession: QaSession, memory?: EngineeringMemory,
-  ): Promise<{ commit: string; validation: ValidationResult; summary?: string }> {
+    validation: CheckedValidation, qaSession: QaSession, memory?: EngineeringMemory,
+  ): Promise<{ commit: string; validationId?: string; validation: CheckedValidation; summary?: string }> {
     const { config, git, codex } = context;
     const taskId = task.id;
     const revision = task.revisions.at(-1)?.revisionNumber;
     const feedback = [...task.events].reverse().find(e => e.kind === "rework_requested")?.message;
-    const criteria = [...task.acceptanceCriteria, ...(feedback ? [feedback] : [])];
+    const plan = frozenPlan(task);
+    const criteria = plan?.map(c => c.text) ?? [...task.acceptanceCriteria, ...(feedback ? [feedback] : [])];
+    const reviewConfig = plan ? { ...config, independentReviewerEnabled: true } : config;
     const verify = async () => {
       await this.checkpoint(taskId);
       const now = await this.taskTracker.getTask(taskId);
@@ -1832,9 +1905,16 @@ export class InternalWorkerOrchestrator {
       const current = await verify();
       const validationId = current.qualityGateRuns.at(-1)?.id;
       const commit = await git.getHeadSha();
+      if (validation.validationTree && await git.getHeadTree?.(commit) !== validation.validationTree) {
+        throw new PermanentTaskError("Дерево опубликованного коммита отличается от проверенной сборки. Повторите проверку.");
+      }
+      if (plan && (!validationId || !validation.acceptance || !frozenPlan(current))) {
+        throw new PermanentTaskError("Нет результатов проверки критериев для этой версии.");
+      }
       try {
         await reviewAndPush({
-          memory, config, git, codex, branch, issue, acceptanceCriteria: criteria,
+          expectedCommit: plan ? commit : undefined,
+          memory, config: reviewConfig, git, codex, branch, issue, acceptanceCriteria: criteria,
           assertLease: async () => { await verify(); },
           record: (report, message) => this.workflow.recordLifecycleEvent(taskId, {
             kind: "independent_review", source: "worker_agent", message,
@@ -1842,6 +1922,8 @@ export class InternalWorkerOrchestrator {
           }),
         });
       } catch (error) {
+        const discarded = validation.acceptance?.preview;
+        if (discarded) await removePreview(discarded).catch(() => {});
         if (!(error instanceof ReviewChangesRequested)) {
           if (error instanceof PermanentTaskError) {
             await this.workflow.recordLifecycleEvent(taskId, {
@@ -1895,10 +1977,10 @@ export class InternalWorkerOrchestrator {
         payload: {
           revision, validationId, commit, fixes,
           riskFactors: latestAnalysisDecision(current.decisions)?.riskFactors ?? [],
-          reviewed: Boolean(config.independentReviewerEnabled || config.teamModeEnabled),
+          reviewed: Boolean(reviewConfig.independentReviewerEnabled || reviewConfig.teamModeEnabled),
         },
       });
-      return { commit, validation, summary };
+      return { commit, validationId, validation, summary };
     }
   }
 
@@ -1908,7 +1990,7 @@ export class InternalWorkerOrchestrator {
     issue: TrackerIssue,
     branch: string,
     existingMr: MergeRequestInfo | null,
-    validation: ValidationResult,
+    validation: CheckedValidation,
     qaSession: QaSession,
     implementationSummary?: string,
     memory?: EngineeringMemory,
@@ -1940,7 +2022,7 @@ export class InternalWorkerOrchestrator {
       mergeRequest = await context.gitlab.createMergeRequest({
         sourceBranch: branch,
         targetBranch: context.config.baseBranch,
-        title: `[AI] ${taskId} implementation`,
+        title: `${validation.acceptance ? "Draft: " : ""}[AI] ${taskId} implementation`,
         description: buildMergeRequestDescription({
           issue,
           sourceBranch: branch,
@@ -1953,6 +2035,9 @@ export class InternalWorkerOrchestrator {
         }),
       });
     }
+    if (validation.acceptance) {
+      mergeRequest = await publishedDraft(context.gitlab, mergeRequest, published.commit, branch, context.config.baseBranch);
+    }
     await this.assertExecutionLease(taskId);
     await this.workflow.recordMergeRequest(taskId, {
       workerId: this.config.workerId,
@@ -1961,6 +2046,7 @@ export class InternalWorkerOrchestrator {
       outcome,
       validationSummary,
     });
+    await submitAcceptance(this.taskTracker, task, branch, context.config.baseBranch, mergeRequest, published);
     await this.taskTracker.setStatus(taskId, "review", `Merge Request ready: ${mergeRequest.url}`);
     this.telemetry.recordMergeRequest({
       workerId: this.config.workerId,
