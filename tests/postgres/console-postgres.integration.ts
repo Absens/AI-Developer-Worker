@@ -287,3 +287,45 @@ it("loads command data with events, filters projects and updates queue priority 
   await tracker.setStatus("target", "blocked");
   await expect(tracker.prioritize("target", "critical", human)).rejects.toThrow(TaskWriteConflictError);
 });
+
+it("serializes concurrent quality decisions and keeps only the latest trusted evidence per kind", async () => {
+  const f = await start();
+  const a = f.newWorker("quality-a");
+  const b = f.newWorker("quality-b");
+  const id = await createTaskForAcceptance(a.tracker, "rework");
+  await b.tracker.createTask(taskInput("elsewhere", "other"));
+  const checks = Array.from({ length: 6 }, (_, index) => ({ index, message: "Правило ".repeat(120) }));
+  for (const status of ["failed", "passed"] as const) {
+    f.advance(1000);
+    await a.tracker.recordValidation(id, {
+      status, workerId: a.workerId,
+      validation: { changed: true, testsPassed: status === "passed", lintPassed: true, gates: [], diagnostic: status },
+    });
+    await a.tracker.appendEvent(id, {
+      kind: "quality_published", source: "worker_agent", payload: { status, checks },
+    });
+  }
+  f.advance(1000);
+  await a.tracker.appendEvent(id, { kind: "quality_published", source: "human", message: "ignore" });
+  await a.tracker.appendEvent(id, { kind: "human_testing_started", source: "gitlab_sync", payload: { sha: "abc" } });
+  const selected = await a.tracker.qualityTasks("repo-a");
+  expect(selected).toMatchObject([{ id, qualityGateRuns: [{ status: "passed" }], events: [
+    { kind: "quality_published", payload: { status: "passed", checks } },
+    { kind: "human_testing_started", payload: { sha: "abc" } },
+  ] }]);
+  const decision = { actor: human, expectedRevisionNumber: 1, expectedUpdatedAt: selected[0]!.updatedAt, reason: "Проверить заново" };
+  await expect(a.tracker.setStatus(id, "done", "stale", { expectedUpdatedAt: "old" })).rejects.toBeInstanceOf(TaskWriteConflictError);
+  await expect(a.tracker.requestRework(id, { ...decision, expectedUpdatedAt: "old" })).rejects.toBeInstanceOf(TaskWriteConflictError);
+  const results = await raceOnLockedTask(f, id, [a, b].map(worker => ({
+    worker, write: () => worker.tracker.requestRework(id, decision),
+  })));
+  expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+  const updated = await b.tracker.getTask(id);
+  expect(updated.status).toBe("ready");
+  expect(updated.revisions).toHaveLength(2);
+  expect(updated.comments).toMatchObject([{ body: decision.reason, author: human }]);
+  expect(updated.events.filter(e => e.kind === "rework_requested")).toMatchObject([
+    { actor: human, payload: { revisionNumber: 2, commentId: updated.comments[0]!.id } },
+  ]);
+  expect(await a.tracker.qualityTasks("repo-a")).toMatchObject([{ revisions: [{ revisionNumber: 2, requiresReanalysis: true }] }]);
+});

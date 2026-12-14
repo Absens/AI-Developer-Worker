@@ -187,6 +187,7 @@ Digital Twin использует долговременные Codex-сесси�
 | Раздел | Что можно делать |
 | --- | --- |
 | **Очередь** (`/tasks`) | Просматривать и фильтровать задачи, переходить к деталям |
+| **[AI Quality Center](docs/OBSERVABILITY_RUNBOOK.md#ai-quality-center)** (`/tasks/quality`) | Проверить результат, риски, историю тестов, замечания и расходы. Принять задачу или вернуть на доработку |
 | **[AI Workspace](docs/OBSERVABILITY_RUNBOOK.md#ai-workspace)** (`/tasks/workspace`) | Обсудить проект с Codex, утвердить план и принять результат. Для администратора при заданном `AI_WORKSPACE_DIR` |
 | **[AI-команда](docs/OBSERVABILITY_RUNBOOK.md#центр-управления)** (`/tasks/command-center`) | Смотреть активных агентов и расходы, управлять выполнением и согласовывать правила памяти |
 | **Новая задача** (`/tasks/new`) | Создавать задачу через human API |

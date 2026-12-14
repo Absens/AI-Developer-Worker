@@ -89,6 +89,8 @@ export type {
   ProposalSupervisorStatus,
   ProposeTaskInput,
   QualityGateRun,
+  QualityTask,
+  RequestReworkInput,
   RejectProposalInput,
   ReleaseLeaseInput,
   ReviewMetadataRecord,

@@ -1,3 +1,4 @@
+import { prepareRework, QUALITY_EVENT_SOURCES } from "./quality.js";
 import { latestUnambiguousQuestion } from "./clarification.js";
 import { randomUUID } from "node:crypto";
 
@@ -74,6 +75,8 @@ import type {
   ProposalPolicyEvaluation,
   ProposeTaskInput,
   QualityGateRun,
+  QualityTask,
+  RequestReworkInput,
   RejectProposalInput,
   ReleaseLeaseInput,
   RecoverAbandonedTaskInput,
@@ -1005,6 +1008,38 @@ export class InMemoryTaskTrackerClient implements TaskTrackerClient {
     return buildAgentTaskContext(this.requireTask(taskId));
   }
 
+  async qualityTasks(repository?: string): Promise<QualityTask[]> {
+    return [...this.tasks.values()]
+      .filter(task => repository === undefined || task.repositoryName === repository)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
+      .slice(0, 101)
+      .map(task => {
+        const { id, title, status, repositoryName, updatedAt, riskFactors } = task;
+        const latest = new Map<string, TaskEvent>();
+        for (const event of task.events) {
+          const source = QUALITY_EVENT_SOURCES.get(event.kind);
+          if (source === undefined || (source && source !== event.source)) continue;
+          if ((latest.get(event.kind)?.createdAt ?? "") <= event.createdAt) latest.set(event.kind, event);
+        }
+        const events = [...latest.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        return clone({ id, title, status, repositoryName, updatedAt, riskFactors, events,
+          revisions: task.revisions.slice(-1), qualityGateRuns: task.qualityGateRuns.slice(-1) });
+      });
+  }
+
+  async requestRework(taskId: string, input: RequestReworkInput): Promise<void> {
+    const task = this.requireTask(taskId);
+    const now = this.now();
+    const leased = [...this.leases.values()].some(lease => lease.taskId === taskId && isLeaseActiveAt(lease, now));
+    const { revision, comment, events } = prepareRework(task, input, now.toISOString(), leased, text => this.redact(text));
+    assertReadyFields(task);
+    task.revisions.push(revision);
+    task.comments.push(comment);
+    task.events.push(...events);
+    task.status = "ready";
+    task.updatedAt = revision.createdAt;
+  }
+
   async prioritize(id: string, priority: string, actor: TaskRecord["createdBy"]): Promise<void> {
     const task = this.requireTask(id);
     if (task.status !== "ready") throw new TaskWriteConflictError(id, "status", "ready", task.status);
@@ -1078,6 +1113,9 @@ export class InMemoryTaskTrackerClient implements TaskTrackerClient {
     const task = this.requireTask(taskId);
     if (input.expectedStatus !== undefined && task.status !== input.expectedStatus) {
       throw new TaskWriteConflictError(taskId, "status", input.expectedStatus, task.status);
+    }
+    if (input.expectedUpdatedAt !== undefined && task.updatedAt !== input.expectedUpdatedAt) {
+      throw new TaskWriteConflictError(taskId, "updatedAt", input.expectedUpdatedAt, task.updatedAt);
     }
     if (input.expectedRevisionNumber !== undefined) {
       const currentRevision = task.revisions.at(-1)?.revisionNumber ?? 0;

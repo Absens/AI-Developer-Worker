@@ -11,12 +11,16 @@ import { ProposalsPageComponent } from './pages/proposals-page.component';
 import { QueuePageComponent } from './pages/queue-page.component';
 import { TaskDetailPageComponent } from './pages/task-detail-page.component';
 
+const qualityCenter = () => import('./pages/quality-center.component').then(m => m.QualityCenterComponent);
+
 export const routes: Routes = [
   { path: '', component: QueuePageComponent, title: 'Очередь задач' },
   { path: 'new', component: CreateTaskPageComponent, title: 'Новая задача' },
   { path: 'proposals', component: ProposalsPageComponent, title: 'Предложения' },
   { path: 'command-center', component: CommandCenterComponent, title: 'Центр управления' },
   { path: 'workspace', loadComponent: () => import('./pages/workspace.component').then(m => m.WorkspaceComponent), title: 'AI Workspace' },
+  { path: 'quality', loadComponent: qualityCenter, title: 'AI Quality Center' },
+  { path: 'quality/:taskId', loadComponent: qualityCenter, title: 'Отчёт о качестве' },
   { path: 'operations', component: OperationsPageComponent, title: 'Операции' },
   { path: 'goals', component: GoalsPageComponent, title: 'Цели проекта' },
   { path: 'goals/:goalId', component: GoalDetailPageComponent, title: 'Цель проекта' },

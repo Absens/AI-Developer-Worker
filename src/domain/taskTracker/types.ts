@@ -137,7 +137,15 @@ export interface TaskRevisionInput {
   reason?: string;
 }
 
+export interface RequestReworkInput {
+  actor: TaskActor;
+  reason: string;
+  expectedRevisionNumber: number;
+  expectedUpdatedAt: string;
+}
+
 export interface TaskStatusChangeInput {
+  expectedUpdatedAt?: string;
   expectedStatus?: TaskStatus;
   expectedRevisionNumber?: number;
   actor?: TaskActor;
@@ -825,7 +833,12 @@ export interface RepositoryTaskSummary {
 
 export type ConsoleTask = Pick<TaskRecord, "id" | "title" | "repositoryName" | "priority" | "status" | "updatedAt" | "events" | "decisions">;
 
+export type QualityTask = Pick<TaskRecord,
+  "id" | "title" | "repositoryName" | "status" | "updatedAt" | "events" | "qualityGateRuns" | "revisions" | "riskFactors">;
+
 export interface TaskTrackerClient {
+  qualityTasks?(repository?: string): Promise<QualityTask[]>;
+  requestRework?(taskId: string, input: RequestReworkInput): Promise<void>;
   consoleTasks?(since: string, repository?: string): Promise<ConsoleTask[]>;
   prioritize?(id: string, priority: string, actor: TaskActor): Promise<void>;
   getRepositoryTaskSummary?(repositoryName: string, waitingLimit: number, since?: Date): Promise<RepositoryTaskSummary>;

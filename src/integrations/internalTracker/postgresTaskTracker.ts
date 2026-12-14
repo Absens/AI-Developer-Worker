@@ -1,3 +1,4 @@
+import { prepareRework, QUALITY_EVENT_SOURCES } from "../../domain/taskTracker/quality.js";
 import { acquireConnection } from "./connection.js";
 import { latestUnambiguousQuestion } from "../../domain/taskTracker/clarification.js";
 import { randomUUID } from "node:crypto";
@@ -75,6 +76,8 @@ import type {
   ProposalPolicyEvaluation,
   ProposeTaskInput,
   QualityGateRun,
+  QualityTask,
+  RequestReworkInput,
   RejectProposalInput,
   ReleaseLeaseInput,
   RecoverAbandonedTaskInput,
@@ -1353,6 +1356,61 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
     return buildAgentTaskContext(await this.getTask(taskId));
   }
 
+  async qualityTasks(repository?: string): Promise<QualityTask[]> {
+    // Limit tasks first. Each row contributes at most one gate run, one revision
+    // and one event per trusted kind, without loading comments or raw snapshots.
+    const { rows } = await this.db.query<TaskRow & {
+      events: QueryResultRow[]; revision: QueryResultRow | null; gate: QualityGateRunRow | null;
+    }>(`
+      WITH selected AS (
+        SELECT id, title, status, repository_name, risk_factors, updated_at FROM tasks
+        WHERE ($1::text IS NULL OR repository_name = $1)
+        ORDER BY updated_at DESC, id LIMIT 101
+      )
+      SELECT t.*,
+        ARRAY(SELECT row_to_json(latest) FROM (
+          SELECT DISTINCT ON (e.kind) e.* FROM task_events e
+          WHERE e.task_id = t.id AND e.kind = ANY($2::text[])
+            AND (($3::jsonb ->> e.kind) IS NULL OR e.source = ($3::jsonb ->> e.kind))
+          ORDER BY e.kind, e.created_at DESC, e.id DESC
+        ) latest ORDER BY latest.created_at, latest.id) AS events,
+        (SELECT to_jsonb(r) - 'external_snapshot' FROM task_revisions r WHERE r.task_id = t.id
+           ORDER BY r.revision_number DESC LIMIT 1) AS revision,
+        (SELECT row_to_json(g) FROM quality_gate_runs g WHERE g.task_id = t.id
+           ORDER BY g.created_at DESC, g.id DESC LIMIT 1) AS gate
+      FROM selected t ORDER BY t.updated_at DESC, t.id`,
+      [repository ?? null, [...QUALITY_EVENT_SOURCES.keys()], JSON.stringify(Object.fromEntries(QUALITY_EVENT_SOURCES))]);
+    return rows.map(t => ({
+      id: t.id, title: t.title, status: t.status, repositoryName: t.repository_name ?? undefined,
+      riskFactors: t.risk_factors ?? [], updatedAt: toIso(t.updated_at), events: t.events.map(e => this.mapEvent(e)),
+      revisions: t.revision ? [this.mapRevision(t.revision)] : [],
+      qualityGateRuns: t.gate ? [this.mapQualityGateRun(t.gate, [])] : [],
+    }));
+  }
+
+  async requestRework(taskId: string, input: RequestReworkInput): Promise<void> {
+    await this.withTransaction(async client => {
+      const locked = await client.query("SELECT id FROM tasks WHERE id = $1 FOR UPDATE", [taskId]);
+      if (!locked.rows.length) throw new TaskNotFoundError(taskId);
+      const task = await this.getTaskUsing(client, taskId);
+      const now = this.nowIso();
+      const active = await client.query(
+        "SELECT 1 FROM task_leases WHERE task_id = $1 AND released_at IS NULL AND expires_at > $2 LIMIT 1",
+        [taskId, now],
+      );
+      const { revision, comment, events } = prepareRework(task, input, now, active.rows.length > 0, text => this.redact(text));
+      assertReadyFields(task);
+      await this.insertRevision(client, revision);
+      await client.query(
+        `INSERT INTO task_comments (id, task_id, kind, author, body, payload, created_at)
+         VALUES ($1, $2, $3, $4::jsonb, $5, $6::jsonb, $7)`,
+        [comment.id, taskId, comment.kind, JSON.stringify(comment.author), comment.body, JSON.stringify(comment.payload), now],
+      );
+      for (const event of events) await this.insertEvent(client, event);
+      await client.query("UPDATE tasks SET status = 'ready', updated_at = $2 WHERE id = $1", [taskId, now]);
+    });
+  }
+
   async prioritize(id: string, priority: string, actor: TaskActor): Promise<void> {
     await this.withTransaction(async client => {
       const now = this.nowIso();
@@ -1490,8 +1548,8 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
 
   async setStatus(taskId: string, status: TaskStatus, reason?: string, input: TaskStatusChangeInput = {}): Promise<void> {
     await this.withTransaction(async (client) => {
-      const result = await client.query<{ status: TaskStatus }>(
-        "SELECT status FROM tasks WHERE id = $1 FOR UPDATE",
+      const result = await client.query<{ status: TaskStatus; updated_at: Date | string }>(
+        "SELECT status, updated_at FROM tasks WHERE id = $1 FOR UPDATE",
         [taskId],
       );
       const current = result.rows[0]?.status;
@@ -1500,6 +1558,12 @@ export class PostgresTaskTrackerClient implements TaskTrackerClient {
       }
       if (input.expectedStatus !== undefined && current !== input.expectedStatus) {
         throw new TaskWriteConflictError(taskId, "status", input.expectedStatus, current);
+      }
+      if (input.expectedUpdatedAt !== undefined) {
+        const updatedAt = toIso(result.rows[0]!.updated_at);
+        if (input.expectedUpdatedAt !== updatedAt) {
+          throw new TaskWriteConflictError(taskId, "updatedAt", input.expectedUpdatedAt, updatedAt);
+        }
       }
       if (input.expectedRevisionNumber !== undefined) {
         const latest = await client.query<{ revision_number: number }>(

@@ -120,6 +120,7 @@ describe("GitLabApiClient", () => {
               source_branch: "feature/merged",
               target_branch: "main",
               state: "merged",
+              sha: "a".repeat(40),
               merged_at: "2026-05-15T10:00:00.000Z",
               closed_at: null,
               updated_at: "2026-05-15T10:01:00.000Z",
@@ -141,6 +142,7 @@ describe("GitLabApiClient", () => {
       sourceBranch: "feature/merged",
       targetBranch: "main",
       state: "merged",
+      sourceSha: "a".repeat(40),
       mergedAt: "2026-05-15T10:00:00.000Z",
       updatedAt: "2026-05-15T10:01:00.000Z",
     });

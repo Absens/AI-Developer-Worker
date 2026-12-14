@@ -1,0 +1,226 @@
+<div class="page" data-testid="quality-center">
+  <header class="line">
+    @if (id()) {
+      <a routerLink="/quality" [queryParams]="query()"><i class="pi pi-arrow-left" aria-hidden="true"></i> AI Quality Center</a>
+    } @else {
+      <h1>AI Quality Center</h1>
+    }
+    @if (canRead()) {
+      <button data-testid="quality-refresh" [disabled]="loading() || sending()" (click)="refresh()">
+        <i class="pi pi-refresh" aria-hidden="true"></i> Обновить
+      </button>
+    }
+  </header>
+  @if (!canRead()) { <p role="alert">Для просмотра отчётов нужен доступ к задачам.</p> }
+  @if (loading()) { <p role="status">Загружаем результаты проверок…</p> }
+  @if (feedback()) { <p role="status">{{feedback()}}</p> }
+  @if (error() && !decision()) { <p role="alert">{{error()}}</p> }
+
+  @if (!id() && canRead()) {
+    <div class="tools">
+      <label>Проект
+        <select data-testid="quality-project" [ngModel]="repository()" (ngModelChange)="filter('repository', $event)">
+          <option value="">Все проекты</option>
+          @for (project of directory.options(); track project.id) { <option [value]="project.id">{{project.label}}</option> }
+        </select>
+      </label>
+      <label>Статус задачи
+        <select data-testid="quality-status" [ngModel]="status()" (ngModelChange)="filter('status', $event)">
+          <option value="">Все статусы</option>
+          @for (s of statuses; track s) { <option [value]="s">{{statusLabel(s)}}</option> }
+        </select>
+      </label>
+    </div>
+    @if (list(); as page) {
+      <div class="cards">
+        @for (card of cards(); track card.state) {
+          <button [attr.data-tone]="card.state" [attr.aria-pressed]="state() === card.state"
+            (click)="filter('state', state() === card.state ? '' : card.state)">
+            <b>{{card.count}}</b> {{stateLabels[card.state]}}
+          </button>
+        }
+      </div>
+      <section class="surface">
+        <div class="line">
+          <h2>Задачи · {{tasks().length}}</h2>
+          @if (state()) { <button (click)="filter('state','')">Все результаты</button> }
+        </div>
+        @if (page.limited) { <small>Показаны только последние задачи. Выберите проект, чтобы уточнить список.</small> }
+        @for (task of tasks(); track task.id) {
+          <a class="entry" [routerLink]="['/quality',task.id]" [queryParams]="query()" [attr.data-testid]="'quality-task-' + task.id">
+            <span>
+              <strong>{{task.title}}</strong>
+              <small>{{directory.repoLabel(task.repository) || 'Без проекта'}} · {{task.id}}</small>
+            </span>
+            <span>{{statusLabel(task.status)}}<small>{{date(task.updatedAt)}}</small></span>
+            <div class="line">
+              <span class="badge" [attr.data-tone]="task.state">{{stateLabels[task.state]}}</span>
+              <i class="pi pi-angle-right" aria-hidden="true"></i>
+            </div>
+          </a>
+        } @empty {
+          <p>Нет задач по выбранным условиям.</p>
+        }
+      </section>
+    }
+  }
+
+  @if (report(); as task) {
+    <div class="page" data-testid="quality-report">
+      <section class="surface headline">
+        <div class="line">
+          <div class="tools">
+            <span class="badge" [attr.data-tone]="task.state">{{stateLabels[task.state]}}</span>
+            <span>{{directory.repoLabel(task.repository) || 'Без проекта'}} · {{statusLabel(task.status)}}</span>
+          </div>
+          <a [routerLink]="['/', task.id]">Задача {{task.id}} <i class="pi pi-arrow-right" aria-hidden="true"></i></a>
+        </div>
+        <h1>{{task.title}}</h1>
+        @if (task.summary) { <p class="prose">{{task.summary}}</p> }
+        <small>Ревизия {{task.revision}} · Обновлено {{date(task.updatedAt)}}</small>
+        @if (task.reasons.length) {
+          <ul class="reasons">
+            @for (reason of task.reasons; track $index) { <li>{{reason}}</li> }
+          </ul>
+        }
+        @if (task.criteria.length) {
+          <details>
+            <summary>Критерии приёмки · {{task.criteria.length}}</summary>
+            <ul>@for (criterion of task.criteria; track $index) { <li>{{criterion}}</li> }</ul>
+          </details>
+        }
+        @if (canDecide() && (task.canAccept || task.canRework)) {
+          @if (decision(); as action) {
+            <div class="decision">
+              <label for="quality-reason">{{action === 'accept' ? 'Итог проверки' : 'Что нужно исправить?'}}</label>
+              <textarea rows="3" maxlength="4000" [disabled]="sending()" id="quality-reason" data-testid="quality-reason" [(ngModel)]="reason"></textarea>
+              <p>
+                @if (action === 'accept') {
+                  Подтверждение завершит задачу по ревизии {{task.revision}}.
+                } @else {
+                  Задача вернётся в очередь с новой ревизией. Воркер получит ваш комментарий.
+                }
+              </p>
+              @if (error()) { <p role="alert">{{error()}}</p> }
+              <div class="tools">
+                <button class="primary" data-testid="quality-confirm" [disabled]="sending() || !reason.trim() || !!error()" (click)="confirm()">
+                  {{action === 'accept' ? 'Подтвердить приёмку' : 'Подтвердить доработку'}}
+                </button>
+                <button [disabled]="sending()" (click)="choose(null)">Отмена</button>
+              </div>
+            </div>
+          } @else {
+            <div class="tools">
+              @if (task.canAccept) {
+                <button class="primary" data-testid="quality-accept" [disabled]="!!error()" (click)="choose('accept')">
+                  <i class="pi pi-check" aria-hidden="true"></i> Принять результат
+                </button>
+              }
+              @if (task.canRework) {
+                <button data-testid="quality-rework" [disabled]="!!error()" (click)="choose('rework')">На доработку</button>
+              }
+            </div>
+          }
+        }
+      </section>
+      <div class="stats">
+        <div><small>Риск</small><b>{{task.risk === 'unknown' ? 'Не оценён' : riskLabel(task.risk)}}</b></div>
+        <div><small>От создания до обновления</small><b>{{duration(task.durationMs)}}</b></div>
+        <div><small>Попытки исправления</small><b>{{task.fixes}}</b></div>
+        <div><small>Стоимость</small><b>{{totals().cost ? '≈ ' + totals().cost : 'Нет оценки'}}</b></div>
+      </div>
+      <div class="columns">
+        <section class="surface">
+          <h2>Автоматические проверки</h2>
+          @if (validation(); as run) {
+            <div class="line">
+              <small>{{date(run.time)}}</small><span class="badge" [attr.data-tone]="run.status">{{checkLabels[run.status]}}</span>
+            </div>
+            @for (gate of run.gates; track $index) {
+              <article>
+                <div class="line">
+                  <strong>{{gate.label || gate.id}}</strong>
+                  <span class="badge" [attr.data-tone]="gate.status">{{checkLabels[gate.status]}}</span>
+                </div>
+                @if (gate.coveragePercent != null) {
+                  <small>Покрытие {{gate.coveragePercent}}% @if (gate.coverageThreshold != null) { · порог {{gate.coverageThreshold}}% }</small>
+                }
+                @if (gate.durationMs != null) { <small>{{duration(gate.durationMs)}}</small> }
+                @if (gate.diagnostic) { <details><summary>Диагностика</summary><p class="prose">{{gate.diagnostic}}</p></details> }
+              </article>
+            } @empty { <p>Отдельные проверки не зафиксированы.</p> }
+          } @else { <p>Нет актуального результата проверок для этой задачи.</p> }
+        </section>
+        <section class="surface">
+          <h2>Независимое AI-ревью</h2>
+          <small>Оценка кода в отдельном сеансе Codex. Фактические запуски тестов показаны в автоматических проверках.</small>
+          @if (review(); as result) {
+            <div class="line">
+              <small>{{date(result.time)}}</small>
+              <span class="badge" [attr.data-tone]="result.verdict">{{result.verdict === 'approve' ? 'Одобрено' : 'Нужны исправления'}}</span>
+            </div>
+            <p class="prose">{{result.summary}}</p>
+            @for (issue of result.blockers; track $index) { <p class="finding" data-tone="failed"><b>Проблема</b> · {{issue}}</p> }
+            @for (issue of result.warnings; track $index) { <p class="finding" data-tone="warning"><b>Замечание</b> · {{issue}}</p> }
+            @for (check of result.checks; track $index) {
+              <article>
+                <div class="line">
+                  <strong>{{check.label}}</strong>
+                  <span class="badge" [attr.data-tone]="check.status">{{checkLabels[check.status]}}</span>
+                </div>
+                <p>{{check.reason}}</p>
+              </article>
+            }
+          } @else { <p>Нет актуального заключения ревьюера.</p> }
+        </section>
+      </div>
+      <section class="surface">
+        <h2>Технические подробности</h2>
+        @if (task.mr; as mr) {
+          <a [href]="mr.url" target="_blank" rel="noopener noreferrer">Изменения в GitLab · MR !{{mr.iid}} <i class="pi pi-external-link" aria-hidden="true"></i></a>
+        }
+        @if (review(); as result) { <p>Проверенный коммит <code>{{result.commit}}</code></p> }
+        <details>
+          <summary>Предыдущие проверки · {{previousAttempts().length + previousReviews().length}}</summary>
+          @for (run of previousAttempts(); track $index) {
+            <article>
+              <b>{{date(run.time)}} · {{checkLabels[run.status]}}</b>
+              @for (gate of run.gates; track $index) {
+                <p>{{gate.label || gate.id}} · {{checkLabels[gate.status]}}</p>
+                @if (gate.status === 'failed' && gate.diagnostic) { <small>{{gate.diagnostic}}</small> }
+              }
+            </article>
+          }
+          @for (result of previousReviews(); track $index) {
+            <article>
+              <b>{{date(result.time)}} · {{result.verdict === 'approve' ? 'Одобрено' : 'Нужны исправления'}}</b>
+              <small>{{result.commit}}</small>
+              <p>{{result.summary}}</p>
+              @for (issue of result.blockers; track $index) { <p>{{issue}}</p> }
+            </article>
+          }
+          @if (!previousAttempts().length && !previousReviews().length) { <p>История проверок пуста.</p> }
+        </details>
+        <details>
+          <summary>Токены и стоимость @if (task.usage.length) { · {{totals().missing ? '≥' : ''}} {{number(totals().tokens)}} токенов }</summary>
+          @if (task.usage.length) {
+            <p>Укажите тарифы в USD за миллион токенов каждой модели. Значения действуют до выхода из отчёта.</p>
+            @if (totals().missing) { <p>Для части вызовов нет статистики. Итоговая стоимость неизвестна.</p> }
+            @for (row of task.usage; track $index) {
+              <article>
+                <b>{{row.model}}</b>
+                <small>Ввод {{number(row.input)}} · из кэша {{number(row.cached)}} · вывод {{number(row.output)}}</small>
+                <div class="prices">
+                  <label>Ввод<input type="number" min="0" [ngModel]="rate(row.model).input" (ngModelChange)="changeRate(row.model,'input',$event)"></label>
+                  <label>Кэш<input type="number" min="0" [ngModel]="rate(row.model).cached" (ngModelChange)="changeRate(row.model,'cached',$event)"></label>
+                  <label>Вывод<input type="number" min="0" [ngModel]="rate(row.model).output" (ngModelChange)="changeRate(row.model,'output',$event)"></label>
+                </div>
+              </article>
+            }
+            @if (totals().cost; as total) { <strong>Оценка стоимости · {{total}}</strong> }
+          } @else { <p>Нет статистики по моделям.</p> }
+        </details>
+      </section>
+    </div>
+  }
+</div>

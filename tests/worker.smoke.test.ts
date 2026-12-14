@@ -281,7 +281,10 @@ const reviewerStub = [
   "  if (!stdin.includes(commit)) process.exit(4);",
   "  fs.writeSync(1, JSON.stringify({type:'turn.completed', usage:{input_tokens:5,cached_input_tokens:2,output_tokens:1}}));",
   "  const lessons = stdin.includes('For lessons,') ? {architecture:'Use a single transaction per import.',repair:'',review:''} : undefined;",
-  "  fs.writeFileSync(outputPath, JSON.stringify({commit, lessons, verdict:'approve', summary:'Reviewed', blockers:[], warnings:['Check docs']}));",
+  "  const reject = typeof reviewRepair !== 'undefined' && reviewRepair && !fs.existsSync('repaired.txt');",
+  "  const checks = Object.fromEntries(['product','architecture','logic','security','qa','ui'].map(k => [k,{status:'passed',reason:'OK'}]));",
+  "  if (reject) checks.logic = {status:'failed', reason:'Handle empty rows'};",
+  "  fs.writeFileSync(outputPath, JSON.stringify({commit, lessons, checks, verdict:reject?'request_changes':'approve', summary:'Reviewed', blockers:reject?['Handle empty rows']:[], warnings:['Check docs']}));",
   "  process.exit(0);",
   "}",
 ];
@@ -429,7 +432,7 @@ describe("worker smoke", () => {
   }, SMOKE_TEST_TIMEOUT_MS);
 
   const chrome = [process.env.VISUAL_QA_CHROMIUM_PATH, "/usr/bin/google-chrome", "/usr/bin/chromium"].find(p => p && existsSync(p));
-  it.each(["native", "team", "pause", "stop", "budget", "economy", "self-improvement", ...(chrome ? ["visual-qa", "qa-defect", "qa-repair"] : [])])("processes a %s task end-to-end without Yandex comments", async (mode) => {
+  it.each(["native", "review-repair", "review-budget", "team", "pause", "stop", "budget", "economy", "self-improvement", ...(chrome ? ["visual-qa", "qa-defect", "qa-repair"] : [])])("processes a %s task end-to-end without Yandex comments", async (mode) => {
     const workspace = createTempWorkspace();
     cleanupPaths.push(workspace);
 
@@ -472,7 +475,12 @@ describe("worker smoke", () => {
         "const outputPath = outputIndex >= 0 ? args[outputIndex + 1] : undefined;",
         "const stdin = fs.readFileSync(0, 'utf8');",
         "const isAnalysis = stdin.includes('Mode: analysis-only');",
+        `const reviewRepair = ${mode.startsWith("review-")};`,
         ...reviewerStub,
+        "if (stdin.startsWith('Mode: independent review repair')) {",
+        "  if (!stdin.includes('Handle empty rows')) process.exit(17);",
+        "  fs.writeFileSync('repaired.txt', 'ok');",
+        "}",
         `const economy = ${mode === "economy"};`,
         "if (economy && !isAnalysis && (!args.includes('small-model') || args.includes('resume'))) process.exit(14);",
         "if (stdin.startsWith('Mode: team')) fs.writeSync(1, JSON.stringify({type:'turn.completed',usage:{input_tokens:4,cached_input_tokens:2,output_tokens:1}}));",
@@ -546,6 +554,7 @@ describe("worker smoke", () => {
         MEMORY_ENABLED: String(mode === "team"),
         MEMORY_DIR: join(workspace, "memory"),
         TEAM_MODE_ENABLED: String(mode === "team"),
+        ...(mode === "review-budget" ? { CODEX_TOKEN_BUDGET: "10" } : {}),
         ...(mode === "budget" ? { CODEX_TOKEN_BUDGET: "2" } : {}),
         ...(mode === "economy" ? { CODEX_ECONOMY_MODEL: "small-model", CODEX_MODEL: "primary", CODEX_TOKEN_BUDGET: "10" } : {}),
         INDEPENDENT_REVIEWER_ENABLED: String(mode !== "team"),
@@ -632,6 +641,23 @@ describe("worker smoke", () => {
         expect(existsSync(join(repoPath, "internal-output.txt"))).toBe(false);
         return;
       }
+      if (mode === "review-budget") {
+        expect(task.status).toBe("failed");
+        expect(usage.map(e => e?.agent)).toEqual(["analysis", "implementation", "reviewer"]);
+        expect(mockServer.mergeRequests).toHaveLength(0);
+        expect(existsSync(join(repoPath, "repaired.txt"))).toBe(false);
+        return;
+      }
+      if (mode === "review-repair") {
+        expect(task.events.filter(e => e.kind === "independent_review").map(e => e.payload?.verdict))
+          .toEqual(["request_changes","approve"]);
+        expect(task.qualityGateRuns.map(g => g.status)).toEqual(["passed","passed"]);
+        expect(usage.map(e => e?.agent)).toEqual(["analysis","implementation","reviewer","quality_fix","reviewer"]);
+        expect(task.events.find(e => e.kind === "quality_published")?.payload).toMatchObject({
+          commit: runGit(["rev-parse","HEAD"], repoPath), revision:1, validationId: task.qualityGateRuns[1]?.id, fixes:1,
+        });
+        expect(runGit(["ls-files"],repoPath)).toContain("repaired.txt");
+      }
       if (mode === "economy") {
         expect(usage.map(e => e?.model)).toEqual(["primary", "small-model", "primary"]);
         expect(usage.at(-1)).toMatchObject({ agent: "reviewer", cumulativeUsage: 10, incomplete: false });
@@ -662,7 +688,7 @@ describe("worker smoke", () => {
       expect(runGit(["branch", "--show-current"], repoPath)).toBe(
         "feature/ai-task-" + taskId,
       );
-      expect(runGit(["rev-list", "--count", "main..HEAD"], repoPath)).toBe("1");
+      expect(runGit(["rev-list", "--count", "main..HEAD"], repoPath)).toBe(mode === "review-repair" ? "2" : "1");
       if (mode === "visual-qa") {
         expect(task.qualityGateRuns.map(run => run.status)).toEqual(["failed", "passed"]);
         expect(readFileSync(join(repoPath, "site/index.html"), "utf8")).toContain("100%");
@@ -671,7 +697,7 @@ describe("worker smoke", () => {
       expect(task.status).toBe("review");
       const commit = runGit(["rev-parse", "HEAD"], repoPath);
       expect(runGit(["rev-parse", "refs/heads/feature/ai-task-" + taskId], remotePath)).toBe(commit);
-      expect(task.events.find(event => event.kind === "independent_review")?.payload)
+      expect(task.events.filter(event => event.kind === "independent_review").at(-1)?.payload)
         .toMatchObject({ commit, verdict: "approve", warnings: ["Check docs"] });
       expect(task.decisions.some((decision) => decision.kind === "analysis")).toBe(true);
       expect(task.qualityGateRuns.at(-1)).toMatchObject({ status: "passed" });

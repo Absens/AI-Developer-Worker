@@ -49,6 +49,9 @@
         <section>
           <div class="row"><a [routerLink]="['/',chat.taskId]">Задача {{chat.taskId}} <i class="pi pi-external-link"></i></a>
             <strong>{{ view().activity ? status(view().activity!.status) : 'Нет данных о состоянии' }}</strong></div>
+          <a data-testid="workspace-quality" [routerLink]="['/quality', chat.taskId]">
+            <i class="pi pi-shield" aria-hidden="true"></i> Отчёт о качестве
+          </a>
           <details><summary>Утверждённый план</summary><p>{{chat.plan}}</p></details>
           @if (view().activity; as task) {
             @if (task.worker) { <small>Воркер · {{task.worker}}</small> }
