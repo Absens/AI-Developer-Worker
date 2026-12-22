@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { AppConfig, CodexExecution, TaskAnalysisDecision, TokenUsage } from "../models/types.js";
 import { PermanentTaskError } from "../utils/errors.js";
-import { withAgentLedger } from "./agentExecution.js";
+import { outsideAgentLedger, withAgentLedger } from "./agentExecution.js";
 
 export interface AgentRun {
   agent: string;
@@ -79,4 +79,9 @@ export function executionPolicy(
     maxAgents: simple ? 1 : known && analysis.expectedFiles.length <= 4 ? 2 : 4,
     concurrency: bounded ? 1 : 2,
   };
+}
+
+/** Background maintenance must never reuse the task ledger or the current stage. */
+export function outsideAgentRun<T>(run: () => T): T {
+  return current.exit(() => stage.exit(() => outsideAgentLedger(run)));
 }

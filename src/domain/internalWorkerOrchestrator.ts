@@ -1,3 +1,5 @@
+import { validationFix } from "./harness/fix.js";
+import type { Observations } from "./harness/observations.js";
 import { checkAcceptance, freezePlan, frozenPlan, includeAcceptancePlan, publishedDraft, requireDraft, submitAcceptance, syncApproval,
   type CheckedValidation } from "./acceptanceWorkflow.js";
 import { currentSubmission, matchesSubmission, premergeReport, previewArtifact, sameMergeRequest, submissionIdentity } from "./premerge.js";
@@ -65,7 +67,6 @@ import {
 import {
   buildAnalysisPrompt,
   buildDecompositionPrompt,
-  buildFixPrompt,
   buildImplementationPrompt,
   buildReviewFixPrompt,
   buildResumePrompt,
@@ -120,6 +121,7 @@ const DEFAULT_TRACKER_IMAGE_CONTEXT_CONFIG: TrackerImageContextConfig = {
 };
 
 export interface InternalExecutionContext {
+  harness?: Observations;
   profile: RepositoryWorkerContext["profile"];
   config: AppConfig;
   git: GitService;
@@ -133,6 +135,13 @@ interface InternalResumeContext {
   threadId?: string;
   command: HumanTaskCommand;
 }
+
+const acceptanceOutcome = (validation: CheckedValidation): string | undefined => {
+  const criteria = validation.acceptance?.criteria;
+  if (!criteria?.length) return;
+  return criteria.some(c => c.status === "failed") ? "failed" :
+    criteria.some(c => c.status === "manual") ? "manual" : "passed";
+};
 
 const isValidationSuccessful = (validation: ValidationResult): boolean =>
   validation.changed && qualityGatesPassed(validation.gates);
@@ -455,6 +464,9 @@ export class InternalWorkerOrchestrator {
 
   private async recordInternalQueueMetrics(): Promise<TaskRecord[]> {
     const tasks = await this.taskTracker.listTasks({ limit: 500 });
+    for (const context of this.contexts) {
+      context.harness?.reconcile(tasks.filter(t => t.repositoryName === context.profile.name));
+    }
     const queueDepth = new Map<string, number>();
     const proposals = new Map<string, number>();
     const now = Date.now();
@@ -1165,32 +1177,17 @@ export class InternalWorkerOrchestrator {
         status: "running",
         diagnostic: validation.diagnostic,
       });
-      const execution = await this.runCodexStage(context, task.id, "implementation", (observer) =>
-        activeThreadId
-          ? context.codex.runResume(
-              activeThreadId,
-              buildFixPrompt(
-                issue,
-                validation.diagnostic,
-                promptProfile,
-                analysisDecision,
-                imageContext,
-              ),
-              observer,
-              codexOptions,
-            )
-          : context.codex.runFix(
-              buildFixPrompt(
-                issue,
-                validation.diagnostic,
-                promptProfile,
-                analysisDecision,
-                imageContext,
-              ),
-              observer,
-              codexOptions,
-            ),
-      );
+      const fix = validationFix({
+        issue, validation, profile: promptProfile, analysis: analysisDecision, images: imageContext,
+        thread: activeThreadId, codex: context.codex, options: codexOptions, harness: context.harness,
+        context: {
+          task: task.id, revision: task.revisions.at(-1)?.revisionNumber ?? 0, attempt,
+          run: this.executionClaims.get(task.id)!.taskLease.leaseId, stage: "implementation",
+          profile: promptProfile.id, taskType: analysisDecision?.taskType ?? promptProfile.taskType,
+          model: context.config.codexModel ?? null, budget: context.config.tokenBudget ?? null,
+        },
+      });
+      const execution = await this.runCodexStage(context, task.id, "implementation", fix.run);
       activeThreadId = execution.threadId ?? activeThreadId;
       if (execution.clarification) {
         await this.pauseForClarification(context, task.id, execution.clarification, activeThreadId);
@@ -1205,6 +1202,8 @@ export class InternalWorkerOrchestrator {
       });
       await this.taskTracker.setStatus(task.id, "validating", "Re-running validation after fix.");
       validation = await this.validateRepositoryState(context, task, qaSession);
+      fix.finish(isValidationSuccessful(validation), attempt >= context.config.maxFixAttempts,
+        acceptanceOutcome(validation));
       memory?.observe(validation);
     }
 
@@ -1355,32 +1354,17 @@ export class InternalWorkerOrchestrator {
           status: "running",
           diagnostic: validation.diagnostic,
         });
-        execution = await this.runCodexStage(context, task.id, "review_fix", (observer) =>
-          reviewThreadId
-            ? context.codex.runResume(
-                reviewThreadId,
-                buildFixPrompt(
-                  issue,
-                  validation.diagnostic,
-                  promptProfile,
-                  analysisDecision,
-                  imageContext,
-                ),
-                observer,
-                codexOptions,
-              )
-            : context.codex.runFix(
-                buildFixPrompt(
-                  issue,
-                  validation.diagnostic,
-                  promptProfile,
-                  analysisDecision,
-                  imageContext,
-                ),
-                observer,
-                codexOptions,
-              ),
-        );
+        const fix = validationFix({
+          issue, validation, profile: promptProfile, analysis: analysisDecision, images: imageContext,
+          thread: reviewThreadId, codex: context.codex, options: codexOptions, harness: context.harness,
+          context: {
+            task: task.id, revision: task.revisions.at(-1)?.revisionNumber ?? 0, attempt,
+            run: this.executionClaims.get(task.id)!.taskLease.leaseId, stage: "review_fix",
+            profile: promptProfile.id, taskType: analysisDecision?.taskType ?? promptProfile.taskType,
+            model: context.config.codexModel ?? null, budget: context.config.tokenBudget ?? null,
+          },
+        });
+        execution = await this.runCodexStage(context, task.id, "review_fix", fix.run);
         reviewThreadId = execution.threadId ?? reviewThreadId;
         reviewFixSummary = execution.finalMessage?.trim() ?? reviewFixSummary;
         if (execution.clarification) {
@@ -1389,6 +1373,8 @@ export class InternalWorkerOrchestrator {
         }
         await this.taskTracker.setStatus(task.id, "validating", "Re-running validation after review fix.");
         validation = await this.validateRepositoryState(context, task, qaSession);
+        fix.finish(isValidationSuccessful(validation), attempt >= context.config.maxReviewFixAttempts,
+          acceptanceOutcome(validation));
         memory?.observe(validation);
       }
 

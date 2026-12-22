@@ -53,3 +53,7 @@ export function assertAgentBudget(profile: AgentProfile | undefined, execution: 
     throw new PermanentTaskError(`Agent ${profile.id} token budget exceeded (${total}/${profile.budget}). Result rejected.`);
   }
 }
+
+export function outsideAgentLedger<T>(run: () => T): T {
+  return ledger.exit(run);
+}

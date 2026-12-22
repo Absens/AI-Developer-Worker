@@ -1,3 +1,4 @@
+import { laboratory, projectId } from "./domain/harness/runtime.js";
 import { workspaceRuntime } from "./workspaceRuntime.js";
 import { Pool } from "pg";
 
@@ -103,6 +104,7 @@ type TelegramAssistantTelemetry = Pick<
 >;
 
 export interface ApplicationRuntime {
+  startHarness?: () => () => void;
   config: RuntimeConfig;
   orchestrator: RuntimeOrchestrator;
   logger: Pick<Logger, "info">;
@@ -365,7 +367,8 @@ export const runApplicationRuntime = async (
       return;
     }
 
-    await orchestrator.runForever();
+    const stopHarness = runtime.startHarness?.();
+    try { await orchestrator.runForever(); } finally { stopHarness?.(); }
   } catch (error) {
     observability.markNotReady(error instanceof Error ? error.message : String(error));
     observability.incrementCounter("ai_developer_preflight_checks_total", {
@@ -949,6 +952,7 @@ export const buildApplication = (env: NodeJS.ProcessEnv = process.env) => {
   if (internalMode && !internalTaskTracker) {
     throw new Error("TASK_TRACKER_PROVIDER=internal requires an internal task tracker client.");
   }
+  const lab = internalMode ? laboratory(env, fleetConfig, logger) : undefined;
   const primaryConfig = buildRepositoryRuntimeConfig(fleetConfig, primaryRepository);
   const yandexBridgeStore = createYandexBridgeStore(fleetConfig.taskTracker);
   const yandexBridgeSources =
@@ -1008,7 +1012,7 @@ export const buildApplication = (env: NodeJS.ProcessEnv = process.env) => {
         internalTaskTracker,
       );
       const attachmentSource = yandexBridgeSources.get(profile.name);
-      return attachmentSource ? { ...context, attachmentSource } : context;
+      return { ...context, attachmentSource, harness: lab?.get(projectId(context.config)) };
     });
     const orchestrator = internalMode
       ? new InternalWorkerOrchestrator(
@@ -1037,6 +1041,7 @@ export const buildApplication = (env: NodeJS.ProcessEnv = process.env) => {
     return {
       logger,
       config: fleetConfig,
+      startHarness: lab?.start,
       orchestrator,
       preflight,
       observability,
@@ -1067,6 +1072,7 @@ export const buildApplication = (env: NodeJS.ProcessEnv = process.env) => {
         [
           {
             profile: primaryRepository,
+            harness: lab?.get(projectId(config)),
             config,
             git,
             gitlab,
@@ -1106,6 +1112,7 @@ export const buildApplication = (env: NodeJS.ProcessEnv = process.env) => {
   return {
     logger,
     config,
+    startHarness: lab?.start,
     orchestrator,
     preflight,
     observability,

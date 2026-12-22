@@ -592,17 +592,25 @@ interface CommandInput {
   outputSchema?: CodexOutputSchema;
 }
 
+// An isolated single-purpose caller does not need tracker, GitLab or project settings.
+type CliConfig = Pick<AppConfig,
+  "executionIsolation" | "baseBranch" | "repoPath" | "codexHome" | "codexCliCommand" |
+  "codexCliArgs" | "codexModel" | "codexProfile" | "codexSandbox" | "codexExecArgs" |
+  "codexTimeoutMs" | "codexProgressLogIntervalMs" | "codexLogFullEvents" | "codexQuestionMarker"
+>;
+
 export class CliCodexRunner implements CodexRunner {
   constructor(
-    private readonly config: AppConfig,
+    private readonly config: CliConfig,
     private readonly logger: Logger,
+    private readonly auth: "configured" | "api-key-only" = "configured",
   ) {}
 
   forWorkspace(repoPath: string): CliCodexRunner {
     if (this.config.codexSandbox === "read-only") {
       throw new Error("Team implementation requires a writable Codex sandbox.");
     }
-    return new CliCodexRunner({ ...this.config, repoPath }, this.logger);
+    return new CliCodexRunner({ ...this.config, repoPath }, this.logger, this.auth);
   }
 
   runInitial(
@@ -805,7 +813,7 @@ export class CliCodexRunner implements CodexRunner {
         stdin: input.review
           ? `Compare with base ${JSON.stringify(input.review.baseBranch)} and include all uncommitted changes.\n${input.prompt}`
           : input.prompt,
-        env: getCodexShellEnv(this.config),
+        env: getCodexShellEnv(this.config, {}, this.auth),
         timeoutMs: this.config.codexTimeoutMs,
         onStdoutChunk: (chunk) => {
           consumeChunkLines(chunk, jsonlState, "stdout", (line) => {
