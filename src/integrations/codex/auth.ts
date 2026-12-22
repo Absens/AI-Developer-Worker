@@ -7,12 +7,13 @@ import { runCodexProbe } from "./isolation.js";
 import { assertExecutionIsolation, loadExecutionIsolation } from "../../utils/executorIsolation.js";
 
 export const getCodexShellEnv = (
-  config: AppConfig,
+  config: Pick<AppConfig, "codexHome">,
   extraEnv: NodeJS.ProcessEnv = {},
+  auth: "configured" | "api-key-only" = "configured",
 ): NodeJS.ProcessEnv => buildExecutionEnvironment("codex", {
   ...extraEnv,
   CODEX_HOME: config.codexHome,
-});
+}, auth === "api-key-only" ? { CODEX_API_KEY: process.env.CODEX_API_KEY } : process.env);
 
 export const assertCodexAuthenticated = async (
   config: AppConfig,
