@@ -1,3 +1,4 @@
+import { laboratory } from "./domain/harness/runtime.js";
 import { workspaceRuntime } from "./workspaceRuntime.js";
 import { FileMemoryStore } from "./domain/memoryStore.js";
 import { Pool } from "pg";
@@ -123,10 +124,11 @@ export const buildManagedApplication = async (env: NodeJS.ProcessEnv = process.e
     telegram: config => createTelegramAssistantController(config, tracker, logger, settings.projectManager, observability, config.telegramAssistant?.adminUserIds),
     warn: () => logger.warn("Managed agents refresh failed. Retrying shortly."),
   });
+  const lab = laboratory(env, fleet, logger);
   const context = (fleet: GlobalWorkerConfig, snapshot: ManagedExecutionSnapshot,
     path = workspace.pathFor(snapshot.project.id)): InternalExecutionContext => {
     const { profile, config } = buildManagedProjectRuntimeConfig(fleet, path, snapshot);
-    return { profile, config, git: new RepositoryGitService(config, logger), gitlab: new GitLabApiClient(config, logger), codex: new CliCodexRunner(config, logger) };
+    return { profile, config, harness: lab?.get(snapshot.project.id), git: new RepositoryGitService(config, logger), gitlab: new GitLabApiClient(config, logger), codex: new CliCodexRunner(config, logger) };
   };
   const checkExecutor = async (path: string): Promise<void> => {
     await assertManagedCheckout(path);
@@ -147,7 +149,7 @@ export const buildManagedApplication = async (env: NodeJS.ProcessEnv = process.e
     await execution.runOnce();
   }, checkExecutor, hasUnfinishedTasks);
   return {
-    config: fleet, logger, observability, orchestrator,
+    config: fleet, logger, observability, orchestrator, startHarness: lab?.start,
     preflight: { run: async () => [
       { name: "managed_registry", status: "pass", details: `${(await store.read()).projects.length} managed projects; unconfigured projects do not block the control interface.` },
       ...(policy.mode === "bubblewrap" ? [await diagnostics.checkIsolation(bootstrap.workspaceRoot)

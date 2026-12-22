@@ -1,6 +1,12 @@
 import { qualityReport } from "../src/domain/qualityCenter.js";
 import { describe, expect, it, vi } from "vitest";
 
+import type { Sample } from "../src/domain/harness/diagnostics.js";
+import { Observations } from "../src/domain/harness/observations.js";
+import { contract, kind, move, scopeOf, stats } from "../src/domain/harness/policy.js";
+import { empty, type Stage } from "../src/domain/harness/registry.js";
+import { digest, limits } from "../src/domain/harness/settings.js";
+import * as shell from "../src/utils/shell.js";
 import { InternalWorkerOrchestrator } from "../src/domain/internalWorkerOrchestrator.js";
 import {
   InMemoryTaskTrackerClient,
@@ -441,6 +447,135 @@ const createOrchestrator = (
     undefined,
     yandexBridges,
   );
+
+describe("InternalWorkerOrchestrator validation diagnostics", () => {
+  const suites = [" ✓ tests/a.test.ts (2 tests) 14ms", " ✓ tests/b.test.ts (2 tests) 11ms"].join("\n");
+  const stderr = "FAIL  tests/c.test.ts > totals\nAssertionError: expected 2 to be 3";
+  const stdout = [
+    "RUN  v3.2.4 /work", suites, " ❯ tests/c.test.ts (1 test | 1 failed) 10ms", " Test Files  1 failed | 2 passed (3)",
+  ].join("\n");
+  const usage = { input: 142, cachedInput: 18, output: 37 };
+
+  async function repair(stage: Stage, resume: boolean, mode?: "disabled" | "managed-use", failures = 1) {
+    const tracker = new InMemoryTaskTrackerClient();
+    const task = await tracker.createTask(baseTaskInput());
+    const git = new FakeGitService();
+    const gitlab = new FakeGitLabService();
+    const branch = "feature/ai-task-" + task.id;
+    const review = stage === "review_fix";
+    if (review) {
+      const mr: MergeRequestInfo = {
+        id: 101, iid: 10, title: "Test", url: "https://gitlab.example.com/mr/10", state: "opened",
+        sourceBranch: branch, targetBranch: "main",
+      };
+      await tracker.recordMergeRequest(task.id, { workerId: worker.id, branch, outcome: "created", mergeRequest: mr });
+      await moveReadyTaskToReview(tracker, task.id);
+      git.hasCommittedDiff = true;
+      gitlab.mergeRequestsByIid[mr.iid] = mr;
+      gitlab.discussionsByIid[mr.iid] = [{
+        id: "discussion", individualNote: false, resolved: false,
+        notes: [{ id: 1, body: "Check totals", authorUsername: "reviewer", system: false,
+          resolvable: true, resolved: false, createdAt: "2026-05-18T15:14:12.667Z" }],
+      }];
+    }
+    const codex = new FakeCodexRunner(git);
+    const process = { exitCode: 0, stdout: "", stderr: "" };
+    const threadId = resume ? "original-thread" : undefined;
+    const initial = vi.spyOn(codex, "runInitial").mockImplementation(async (_prompt, _observer, options) => {
+      if (!options?.outputSchema) git.hasUncommittedChanges = true;
+      return { process, threadId, finalMessage: options?.outputSchema ? "READY_FOR_IMPLEMENTATION" : "Implemented." };
+    });
+    const fix = vi.spyOn(codex, "runFix").mockResolvedValue({ process, usage, finalMessage: "Fixed." });
+    const resumed = vi.spyOn(codex, "runResume").mockImplementation(async (_thread, prompt) => {
+      git.hasUncommittedChanges = true;
+      return { process, threadId, finalMessage: "Applied.", usage: prompt.includes("Validation errors:") ? usage : undefined };
+    });
+
+    const registry = empty("test-project");
+    registry.mode = mode ?? "disabled";
+    const source = "synthetic grouping fixture";
+    registry.versions.push({
+      id: "selected", hash: digest(source), source, kind, contract, operation: "op", created: 1,
+      scope: scopeOf({ task: task.id, revision: 1, attempt: 1, run: "", stage,
+        profile: "general", taskType: "unknown", model: "test-model", budget: null }),
+      state: "active", reason: "approved", criteria: limits({}).criteria, hypothesis: "", expectedBenefit: "",
+      risks: [], offline: stats(), shadow: stats(), shadowTasks: [],
+    });
+    move(registry, registry.versions[0]!, "active", "approved", "uid:1", digest("report"));
+    // The test adapter supplies only an index partition. Actual prompt rendering stays in the Worker.
+    const harness = new Observations({
+      project: registry.project, read: () => registry, stopped: () => false,
+      update: change => change(registry), exclusive: run => run(),
+    }, async (_, _hash, data) => {
+      const { blocks } = data as Sample["input"];
+      return {
+        keep: blocks.filter(b => b.kind !== "passed").map(b => b.id),
+        groups: [blocks.filter(b => b.kind === "passed").map(b => b.id)],
+      };
+    });
+    const prepare = vi.spyOn(harness, "prepare");
+    const config = createAppConfig({
+      codexModel: "test-model", testCommand: "vitest run", executionIsolation: { mode: "process", timeoutMs: 1000 },
+    });
+    const orchestrator = new InternalWorkerOrchestrator(createGlobalConfig(), [
+      { profile, config, git, gitlab, codex, harness: mode ? harness : undefined },
+    ], tracker, new Logger());
+    let tests = 0;
+    const command = vi.spyOn(shell, "runShellCommand").mockImplementation(async cmd =>
+      cmd === config.testCommand && ++tests <= failures ? { exitCode: 1, stdout, stderr } : process,
+    );
+    try {
+      expect(await orchestrator.runOnce()).toBe("processed");
+    } finally {
+      command.mockRestore();
+    }
+
+    const result = await tracker.getTask(task.id);
+    expect(result.status).toBe("review");
+    expect(git.pushes).toEqual([branch]);
+    expect(gitlab.createCalls).toEqual(review ? [] : [branch]);
+    expect(gitlab.replies).toHaveLength(review ? 1 : 0);
+    expect(result.qualityGateRuns.map(g => g.status)).toEqual([...Array(failures).fill("failed"), "passed"]);
+    const original = result.qualityGateRuns[0]!.diagnostic;
+    expect(original).toContain(suites);
+    expect(original).toContain(stderr);
+    expect(result.plans.flatMap(p => p.steps).find(step => step.kind === (review ? "review_fix" : "fix"))?.diagnostic)
+      .toBe(original);
+
+    expect(initial).toHaveBeenCalledTimes(review || resume ? 1 : 2);
+    expect(fix).toHaveBeenCalledTimes(resume ? 0 : failures);
+    expect(resumed).toHaveBeenCalledTimes(resume ? failures + Number(!review) : 0);
+    for (const [thread] of resumed.mock.calls) expect(thread).toBe(threadId);
+    if (mode === "managed-use") expect(prepare).toHaveBeenCalledTimes(failures);
+    const prompts = resume ? resumed.mock.calls.slice(-failures).map(call => call[1]) : fix.mock.calls.map(call => call[0]);
+    return { prompts, original, observations: registry.observations };
+  }
+
+  it.each([
+    ["implementation", false], ["implementation", true], ["review_fix", false], ["review_fix", true],
+  ] as const)("changes only the repair prompt for %s (resume %s)", async (stage, resume) => {
+    const control = await repair(stage, resume);
+    expect(control.prompts[0]).toContain("Validation errors:\n" + control.original);
+    expect(await repair(stage, resume, "disabled")).toEqual(control);
+    const enabled = await repair(stage, resume, "managed-use");
+    const shortened = enabled.original.replace(suites, "[Vitest: 2 passed suites]");
+    expect(enabled.prompts).toEqual([control.prompts[0]!.replace(control.original, shortened)]);
+    expect(enabled.observations).toMatchObject([{
+      task: "internal-1", revision: 1, attempt: 1, stage, applied: "selected", nextPassed: true, completed: true,
+      original: Buffer.byteLength(control.original), sent: Buffer.byteLength(shortened), usage, modelMs: expect.any(Number),
+    }]);
+  });
+
+  it("uses the full diagnostic again on the second failure in the same revision", async () => {
+    const { prompts, observations, original } = await repair("implementation", true, "managed-use", 2);
+    expect(prompts[0]).toContain("[Vitest: 2 passed suites]");
+    expect(prompts[1]).toContain(original);
+    expect(observations).toMatchObject([
+      { attempt: 1, nextPassed: false, completed: false, applied: "selected" },
+      { attempt: 2, nextPassed: true, completed: true, applied: "baseline", reason: "repeated_failure" },
+    ]);
+  });
+});
 
 describe("InternalWorkerOrchestrator polling lifecycle", () => {
   it("continues polling after a transient Yandex import failure", async () => {
